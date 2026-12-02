@@ -9,7 +9,7 @@ namespace AdcSmartCms.Application.Themes;
 
 public sealed record ThemeInsert(string ThemeCode, string ThemeName, string Version, string AssetsBaseUrl);
 
-public sealed record ThemeTemplateInsert(string TemplateKey, string TemplateType, string CompiledHtml, string ExtractedSchemaJson);
+public sealed record ThemeTemplateInsert(string TemplateKey, string TemplateType, string CompiledHtml, string ExtractedSchemaJson, string RawHtml);
 
 public sealed record ThemeCreated(Guid ThemeId, IReadOnlyList<Guid> TemplateIds);
 

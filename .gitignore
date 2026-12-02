@@ -43,3 +43,4 @@ src/AdcSmartCms.Api/wwwroot/uploads/
 **/obj/
 adc-cms-admin/.next/
 adc-cms-admin/node_modules/
+graphify-out/

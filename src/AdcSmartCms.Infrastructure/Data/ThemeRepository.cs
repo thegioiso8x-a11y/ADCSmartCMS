@@ -21,9 +21,9 @@ public sealed class ThemeRepository : IThemeRepository
         """;
 
     private const string InsertTemplateSql = """
-        INSERT INTO dbo.cms_theme_templates (theme_id, template_key, template_type, compiled_html, extracted_schema)
+        INSERT INTO dbo.cms_theme_templates (theme_id, template_key, template_type, compiled_html, extracted_schema, raw_html)
         OUTPUT INSERTED.id
-        VALUES (@ThemeId, @TemplateKey, @TemplateType, @CompiledHtml, @ExtractedSchema);
+        VALUES (@ThemeId, @TemplateKey, @TemplateType, @CompiledHtml, @ExtractedSchema, @RawHtml);
         """;
 
     // siteId != null => LEFT JOIN cms_sites để đánh dấu IsActive cho theme đang dùng của site đó.
@@ -100,7 +100,8 @@ public sealed class ThemeRepository : IThemeRepository
                     TemplateKey = Ansi(t.TemplateKey, 100),
                     TemplateType = Ansi(t.TemplateType, 30),
                     CompiledHtml = t.CompiledHtml,           // NVARCHAR(MAX) (Dapper tự chọn -1 khi > 4000)
-                    ExtractedSchema = t.ExtractedSchemaJson  // NVARCHAR(MAX)
+                    ExtractedSchema = t.ExtractedSchemaJson, // NVARCHAR(MAX)
+                    RawHtml = t.RawHtml                      // NVARCHAR(MAX) — source of truth
                 }, tx, cancellationToken: ct)));
             }
 

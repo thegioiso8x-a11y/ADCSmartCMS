@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Table, Tag, Switch, Button, Drawer, Typography, message, Empty, Space, Form, Input, Select, Popconfirm,
+  Table, Tag, Switch, Button, Drawer, Typography, message, Empty, Space, Form, Input, Select, Popconfirm, Tabs,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -64,6 +64,8 @@ export default function ContentTypesPage() {
 
   const [contentTypes, setContentTypes] = useState<ContentType[]>([]);
   const [loading, setLoading] = useState(false);
+  // Q1: tab phân tách module chính cấp 1 (collection/single) và Components/Blocks (kind='component').
+  const [activeTab, setActiveTab] = useState<'main' | 'component'>('main');
 
   // ----- Drawer Content Type (Thêm/Sửa) -----
   const [ctDrawerOpen, setCtDrawerOpen] = useState(false);
@@ -404,6 +406,17 @@ export default function ContentTypesPage() {
     },
   ];
 
+  // Q1: tách danh sách theo tab — module chính (collection/single) vs Components/Blocks (component).
+  const mainTypes = useMemo(
+    () => contentTypes.filter((ct) => ct.kind === 'collection' || ct.kind === 'single'),
+    [contentTypes]
+  );
+  const componentTypes = useMemo(
+    () => contentTypes.filter((ct) => ct.kind === 'component'),
+    [contentTypes]
+  );
+  const visibleTypes = activeTab === 'main' ? mainTypes : componentTypes;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -432,15 +445,34 @@ export default function ContentTypesPage() {
         </Space>
       </div>
 
-      {/* Bảng content types */}
+      {/* Bảng content types — tách tab module chính vs Components/Blocks */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key === 'component' ? 'component' : 'main')}
+          className="px-2 pt-1"
+          items={[
+            { key: 'main', label: `Module chính (${mainTypes.length})` },
+            { key: 'component', label: `Components / Blocks (${componentTypes.length})` },
+          ]}
+        />
         <Table<ContentType>
           rowKey="id"
           columns={columns}
-          dataSource={contentTypes}
+          dataSource={visibleTypes}
           loading={loading}
           pagination={{ pageSize: 10, showSizeChanger: false }}
-          locale={{ emptyText: <Empty description="Chưa có Content Type nào" /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                description={
+                  activeTab === 'main'
+                    ? 'Chưa có Content Type module chính nào'
+                    : 'Chưa có Component/Block nào'
+                }
+              />
+            ),
+          }}
         />
       </div>
 

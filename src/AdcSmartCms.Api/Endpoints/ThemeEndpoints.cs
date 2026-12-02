@@ -141,6 +141,7 @@ public static class ThemeEndpoints
             IAutoSchemaGenerator generator,
             IThemeMenuSeeder menuSeeder,
             IPageBlockSeeder pageSeeder,
+            ICollectionEntrySeeder collectionSeeder,
             CancellationToken ct) =>
         {
             var model = await generator.GenerateAsync(themeId, ct);
@@ -160,6 +161,9 @@ public static class ThemeEndpoints
             // Seed page entries + gắn block (data-cms-block) vào cms_entry_blocks.
             var pageSeed = await pageSeeder.SeedFromThemeAsync(themeId, resolvedSiteId, ct);
 
+            // Seed entry mẫu (published) cho các collection (news/service/product...) từ giá trị mẫu trong HTML.
+            var collectionSeed = await collectionSeeder.SeedFromThemeAsync(themeId, resolvedSiteId, ct);
+
             return Results.Ok(new
             {
                 status = "Generated",
@@ -170,7 +174,8 @@ public static class ThemeEndpoints
                 warnings = model.Warnings,
                 persisted,
                 menuSeed,
-                pageSeed
+                pageSeed,
+                collectionSeed
             });
         });
 
@@ -180,6 +185,7 @@ public static class ThemeEndpoints
         app.MapPost("/api/debug/reparse-schema/{themeId:guid}", async (
             Guid themeId,
             IThemeParser parser,
+            IHtmlToLiquidConverter liquidConverter,
             IThemeRepository repo,
             IDbConnectionFactory factory,
             CancellationToken ct) =>
@@ -196,7 +202,7 @@ public static class ThemeEndpoints
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             };
 
-            int reparsed = 0, fieldsTotal = 0;
+            int reparsed = 0, fieldsTotal = 0, compiledUpdated = 0;
             foreach (var t in templates)
             {
                 // raw_html = source of truth (giữ nguyên HTML gốc); fallback compiled_html cho dữ liệu cũ.
@@ -207,10 +213,15 @@ public static class ThemeEndpoints
 
                 var parsed = parser.ParseHtml(raw);
                 var json = JsonSerializer.Serialize(parsed, jsonOpts);
+
+                // Convert raw_html -> Liquid theo template_type (list_*/detail_*/page/layout) và cập nhật compiled_html.
+                var compiled = liquidConverter.Convert(raw, t.TemplateType, t.TemplateKey);
+
                 await conn.ExecuteAsync(
-                    "UPDATE dbo.cms_theme_templates SET extracted_schema = @Json WHERE id = @Id",
-                    new { Json = json, Id = t.Id });
+                    "UPDATE dbo.cms_theme_templates SET extracted_schema = @Json, compiled_html = @Compiled, raw_html = @Raw WHERE id = @Id",
+                    new { Json = json, Compiled = compiled, Raw = raw, Id = t.Id });
                 reparsed++;
+                compiledUpdated++;
                 fieldsTotal += parsed.Fields.Count;
             }
 
@@ -219,6 +230,7 @@ public static class ThemeEndpoints
                 status = "Reparsed",
                 themeId,
                 templatesReparsed = reparsed,
+                compiledHtmlUpdated = compiledUpdated,
                 fieldsExtractedTotal = fieldsTotal
             });
         });

@@ -12,6 +12,7 @@
 - Kiểm tra `package.json` / `.csproj` trước khi sử dụng thư viện mới.
 
 ## 3. NGUYÊN TẮC CODE (FRONTEND & BACKEND)
+- ** Code luôn luôn phải được tối ưu nhất.
 - **Tuyệt đối KHÔNG dùng `any`**. Dùng `unknown`, `Record<string, unknown>`, Interface, Type, hoặc Type Guard.
 - **Dapper (Backend):** Tuyệt đối KHÔNG dùng `DynamicParameters` cho các trường nullable. Phải dùng Anonymous Object (`new { Field = value }`).
 - **Next.js:** Mặc định dùng Server Component. Chỉ dùng `'use client'` khi có State, Event, hoặc Browser API. Dùng `next/link` để điều hướng.
@@ -30,6 +31,8 @@
 - Xử lý lỗi API bằng `try/catch` và `axios.isAxiosError()`. Không nuốt lỗi.
 
 ## 6. QUY TRÌNH LÀM VIỆC CỦA AI
+- Không giải thích dài dòng, tối ưu hóa token.
+- Không in code quá dài quá 10 dòng
 - **Trước khi code:** Đọc cấu trúc thư mục, kiểm tra file liên quan, xác định component/API có thể tái sử dụng. KHÔNG SUY ĐOÁN tên API/Field/Store.
 - **Không tự ý:** Xóa file, đổi cấu trúc thư mục, sửa API Contract, hoặc tạo Mock Data thay thế API thật.
 - **Sau khi code:** Tự kiểm tra lỗi TypeScript/ESLint, Build dự án. Chỉ chạy các lệnh có trong `package.json` hoặc `.csproj`.

@@ -113,8 +113,8 @@ export function composeWithLayout(layoutHtml: string, childHtml: string): string
   if (!layoutHtml) return childHtml;
   if (!childHtml) return layoutHtml;
 
-  const childInner = extractMainInner(childHtml);
-  if (childInner === null) return layoutHtml;
+  // Nếu child không có <main>/<body> (fragment thuần) -> coi toàn bộ childHtml là ruột.
+  const childInner = extractMainInner(childHtml) ?? childHtml;
 
   // Thay ruột <main> của layout bằng ruột <main> của child.
   if (/<main\b[^>]*>[\s\S]*?<\/main>/i.test(layoutHtml)) {

@@ -13,13 +13,25 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 | GET | `/api/debug/mapster-check` | Kiểm tra cấu hình Mapster với dữ liệu site giả lập | Không |
 | POST | `/api/debug/parse-html` | Bóc tách HTML, trả kết quả parser (chưa lưu DB) | Body: `{ "html": "<string>" }` |
 | POST | `/api/debug/lint-theme` | Upload gói theme `.zip`, trả báo cáo linter | Form-data: `file` (bắt buộc) |
-| POST | `/api/debug/import-theme` | Import theme: lint → lưu `cms_themes` + `cms_theme_templates` | Form-data: `file` (bắt buộc), `assetsBaseUrl` (bắt buộc), `themeCode`, `themeName`, `version` |
-| POST | `/api/debug/generate-schema/{themeId}` | Đọc `extracted_schema` của theme, sinh `cms_content_types` + `cms_field_definitions` (idempotent) | Route: `themeId` (GUID) |
+| POST | `/api/debug/import-theme` | Import theme: lint → lưu `cms_themes` + `cms_theme_templates` (đọc MỌI `.html`, map `page-*`/`list-*`/`detail-*` → template_key) | Form-data: `file` (bắt buộc), `assetsBaseUrl` (bắt buộc), `themeCode`, `themeName`, `version` |
+| POST | `/api/debug/generate-schema/{themeId}` | Đọc `extracted_schema`, sinh `cms_content_types` + `cms_field_definitions` + seed menu + seed page/block (idempotent) | Route: `themeId` (GUID); Query: `siteId` (tùy chọn, mặc định tech_store) |
+| POST | `/api/debug/reparse-schema/{themeId}` | Re-parse `extracted_schema` từ `raw_html` (fallback `compiled_html`) bằng Parser mới — dùng khi Parser đã sửa mà schema cũ chưa cập nhật | Route: `themeId` (GUID). Trả `{ templatesReparsed, fieldsExtractedTotal }` |
+
+> `generate-schema` tự động: (1) tạo content type theo `(site_id, api_id)`, luôn tạo `page` (single) khi có template `page_*`; (2) UPDATE `field_type` khi field tồn tại nhưng type khác; (3) seed menu từ `layout_master`; (4) seed page entry + block vào `cms_entry_blocks`.
 
 ---
 
 
-## 1.5. Auth & Users (Quản trị viên)
+## 1.5. Auth (JWT Bearer) & Users (Quản trị viên)
+
+### Auth
+| Method | Route | Mô tả | Params chính |
+|---|---|---|---|
+| POST | `/api/auth/login` | Đăng nhập, trả JWT (AllowAnonymous) | Body: `email`, `password` |
+| POST | `/api/auth/register` | Đăng ký tài khoản (AllowAnonymous) | Body: `email`, `password`, `fullName` |
+| GET | `/api/auth/me` | Thông tin user hiện tại (yêu cầu Bearer token) | Header: `Authorization: Bearer <jwt>` |
+
+### Users
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
 | GET | `/api/users` | Danh sách user (không chứa password), mới nhất trước | Không |
@@ -35,10 +47,22 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 | POST | `/api/debug/import-theme` | (Xem nhóm Debug) Import gói theme ZIP vào DB | Form-data: `file`, `assetsBaseUrl`, `themeCode`, `themeName`, `version` |
 | POST | `/api/debug/generate-schema/{themeId}` | (Xem nhóm Debug) Sinh schema động từ theme | Route: `themeId` |
 
+| GET | `/api/themes` | Danh sách theme (mới nhất trước); `siteId` != null → đánh dấu `isActive` (AllowAnonymous) | Query: `siteId` (tùy chọn) |
 | PUT | `/api/themes/{id}/variables` | Cập nhật CSS variables (`theme_variables` JSON object) | Route: `id`; Body: `themeVariables` (bắt buộc, phải là JSON object) |
-| GET | `/api/themes/{themeId}/templates` | Danh sách template của theme (Liquid HTML + schema) | Route: `themeId` |
+| GET | `/api/themes/{themeId}/templates` | Danh sách template của theme (Liquid HTML + schema) (AllowAnonymous) | Route: `themeId` |
+| DELETE | `/api/themes/{id}` | Xóa theme (cascade templates + xóa thư mục vật lý). Chặn nếu đang là active_theme_id → `409` | Route: `id` |
 
-> Ghi chú: hiện theme được phục vụ qua các endpoint trên (`ThemeEndpoints.cs`).
+> Ghi chú: theme được phục vụ qua các endpoint trên (`ThemeEndpoints.cs`).
+
+---
+
+## 2.5. Site (Multi-site)
+
+| Method | Route | Mô tả | Params chính |
+|---|---|---|---|
+| PUT | `/api/sites/{siteId}/active-theme` | Gán theme đang kích hoạt cho site | Route: `siteId` (GUID); Body: `themeId` |
+
+> Hiện chỉ có 1 endpoint Site (`SiteEndpoints.cs`). CHƯA CÓ: GET/PUT site tổng, GET site list.
 
 ---
 
@@ -46,7 +70,7 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| GET | `/api/content-types` | Danh sách content type (dùng chung + riêng của site) | Query: `siteId` (tùy chọn) |
+| GET | `/api/content-types` | Danh sách content type (dùng chung + riêng của site). Trả kèm `routeSlug` (alias SEO, VD `news`→`tin-tuc`) | Query: `siteId` (tùy chọn) |
 | POST | `/api/content-types` | Tạo content type mới | Body: `siteId` (null = dùng chung), `apiId` (bắt buộc), `displayName` (bắt buộc), `kind` (mặc định `collection`), `description`, `isLocalized`, `enableVersioning`, `enableWorkflow` |
 | PUT | `/api/content-types/{id}` | Cập nhật content type (null = giữ nguyên) | Route: `id`; Body: `displayName`, `kind`, `description`, `isLocalized`, `enableVersioning`, `enableWorkflow` |
 | DELETE | `/api/content-types/{id}` | Xóa content type (cascade xóa fields) | Route: `id` |
@@ -59,6 +83,8 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 | PUT | `/api/entries/{entryId}` | Cập nhật entry (`base_data` + locale `title`/`slug`/`localized_data`) rồi đồng bộ index | Route: `entryId`; Body: `title`, `slug`, `baseData` (JSON object), `localizedData` (JSON object), `locale` (mặc định `vi`) |
 | DELETE | `/api/entries/{entryId}` | Xóa entry (bảng con xóa theo CASCADE) | Route: `entryId` |
 
+| GET | `/api/entries/{entryId}/blocks` | Danh sách khối của entry theo locale (sort_order ASC) (AllowAnonymous) | Route: `entryId`; Query: `locale` (mặc định `vi`) |
+| POST | `/api/entries/{entryId}/blocks` | Tạo khối mới cho entry | Route: `entryId`; Body: `locale`, `zoneKey`, `componentTypeId` (bắt buộc), `blockData` (JSON object), `sortOrder`, `isVisible` |
 | PUT | `/api/blocks/{blockId}` | Cập nhật khối (null = giữ nguyên) | Route: `blockId`; Body: `blockData` (JSON object), `sortOrder`, `isVisible` |
 | DELETE | `/api/blocks/{blockId}` | Xóa khối | Route: `blockId` |
 
@@ -240,14 +266,16 @@ Response `/api/customers/{id}`: `{ "customer": { ...CustomerListItemDto }, "orde
 ---
 
 
-## Tổng hợp nhanh (14 nhóm, 88 endpoint)
+## Tổng hợp nhanh (15 nhóm, 91 endpoint)
 
 | Nhóm | Số endpoint | File nguồn |
 |---|---|---|
-| Auth & Users | 7 | `AuthEndpoints.cs` |
-| Debug | 3 | `Program.cs` |
-| Theme | 5 | `ThemeEndpoints.cs` |
-| Content | 19 | `ContentEndpoints.cs` |
+| Auth | 3 | `AuthEndpoints.cs` |
+| Users | 4 | `AuthEndpoints.cs` |
+| Debug | 4 | `Program.cs`, `ThemeEndpoints.cs` |
+| Theme | 6 | `ThemeEndpoints.cs` |
+| Site | 1 | `SiteEndpoints.cs` |
+| Content | 21 | `ContentEndpoints.cs` |
 | Filter | 1 | `ContentEndpoints.cs` |
 | Workflow & Versioning | 2 | `ContentEndpoints.cs` |
 | SEO | 6 | `SeoEndpoints.cs`, `SeoRedirectEndpoints.cs` |
@@ -259,6 +287,6 @@ Response `/api/customers/{id}`: `{ "customer": { ...CustomerListItemDto }, "orde
 | Media | 6 | `MediaEndpoints.cs` |
 | Customers CRM | 2 | `CustomerEndpoints.cs` |
 
-> Ghi chú: Content (19) đã bao gồm 1 endpoint Filter và 2 endpoint Workflow/Versioning (cùng file `ContentEndpoints.cs`); Debug (3) là các endpoint trong `Program.cs` (import-theme/generate-schema nằm ở `ThemeEndpoints.cs`).
+> Ghi chú: Content (21) gồm CRUD content-types/fields/entries + 4 block (GET/POST/PUT/DELETE) + 1 Filter + 2 Workflow/Versioning (cùng `ContentEndpoints.cs`). Debug (4) = mapster-check/parse-html (Program.cs) + import-theme/generate-schema/reparse-schema (ThemeEndpoints.cs).
 
-**Trạng thái: Backend Core 100% Completed (Full CRUD).**
+**Trạng thái: Backend Core 100% Completed (Full CRUD). DB đã reset sạch — chờ import lại `inpro_v5` để verify.**

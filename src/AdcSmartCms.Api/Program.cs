@@ -65,6 +65,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddSingleton<IDbConnectionFactory>(_ =>
     new SqlConnectionFactory(builder.Configuration.GetConnectionString("DefaultConnection") ?? string.Empty));
 builder.Services.AddSingleton<IThemeParser, HtmlThemeParser>();
+builder.Services.AddSingleton<IHtmlToLiquidConverter, HtmlToLiquidConverter>();
 builder.Services.AddSingleton(new ThemeLintOptions());
 builder.Services.AddSingleton<IThemeLinter, ZipThemeLinter>();
 builder.Services.AddSingleton<IThemeRepository, ThemeRepository>();
@@ -73,6 +74,7 @@ builder.Services.AddSingleton<IThemeImporter, ThemeImporter>();
 builder.Services.AddSingleton<IAutoSchemaGenerator, AutoSchemaGenerator>();
 builder.Services.AddSingleton<IThemeMenuSeeder, ThemeMenuSeeder>();
 builder.Services.AddSingleton<IPageBlockSeeder, PageBlockSeeder>();
+builder.Services.AddSingleton<ICollectionEntrySeeder, CollectionEntrySeeder>();
 builder.Services.AddSingleton<IContentRepository, ContentRepository>();
 builder.Services.AddSingleton<IMenuRepository, MenuRepository>();
 builder.Services.AddSingleton<IFormRepository, FormRepository>();
@@ -180,4 +182,5 @@ app.MapAiEndpoints();
 app.Run();
 
 public sealed record ParseHtmlRequest(string Html);
+
 

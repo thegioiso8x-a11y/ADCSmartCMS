@@ -1,4 +1,4 @@
-# DỰ ÁN: ADC SMART & COMPOSABLE CMS - HANDOFF V9.0
+# DỰ ÁN: ADC SMART & COMPOSABLE CMS - HANDOFF V9.1
 
 ## PHẦN 1: QUY TẮC GIAO TIẾP TỐI ƯU TOKEN (RULES V2.1)
 1. KHÔNG IN CODE DÀI: Dùng tool/bash tạo file. Chỉ in diff ≤10 dòng.
@@ -26,11 +26,22 @@ text
 - Backend: .NET 10 Minimal API, Dapper, Mapster. Port **5088**.
 - Frontend: Next.js 15 App Router, React 19, Ant Design v6, Tailwind, Zustand, RJSF, liquidjs. Port **3000**.
 
-## PHẦN 4: TRẠNG THÁI HIỆN TẠI (VERIFIED 2025-11-21)
+## PHẦN 4: TRẠNG THÁI HIỆN TẠI (VERIFIED 2025-11-22)
 
-### 4.1. Backend — 90 endpoints / 60 paths / 13 endpoint files
+### 4.0. Trạng thái DB — [RESET SẠCH 2025-11-22]
+- **Toàn bộ dữ liệu import theme đã xóa** (chờ import lại `inpro_v5` từ đầu để verify thực):
+  - `cms_themes`=0, `cms_theme_templates`=0, `cms_content_types`=0, `cms_field_definitions`=0,
+    `cms_entries`=0, `cms_entry_locales`=0, `cms_entry_blocks`=0, `cms_menus`=0, `cms_menu_items`=0,
+    `cms_forms`=0, `cms_entry_index_values`=0, `cms_permissions` (FK content_type)=0.
+  - `cms_sites.active_theme_id = NULL` (tech_store).
+  - `wwwroot/themes/` rỗng (inpro_v3/v4/v5 đã xóa).
+- **Giữ nguyên:** `cms_sites`, RBAC (users/roles), SEO redirects, AI settings, media, ecommerce, customers, schema DB (bảng/SP/trigger).
+- **Migration đã chạy:** `data/migrations/001_add_raw_html.sql` (cột `raw_html`), `data/Migration_RouteSlug.sql` (cột `route_slug`).
+
+### 4.1. Backend — 91 endpoints / 61 paths / 13 endpoint files
 - Build: PASS, 0 warning, 0 error.
 - Endpoint files: `AiEndpoints, AuthEndpoints, ContentEndpoints, CustomerEndpoints, EcommerceEndpoints, FormEndpoints, MediaEndpoints, MenuEndpoints, RbacEndpoints, SeoEndpoints, SeoRedirectEndpoints, SiteEndpoints, ThemeEndpoints`.
+- **Endpoint mới:** `POST /api/debug/reparse-schema/{themeId}` (re-parse `extracted_schema` từ `raw_html` bằng Parser mới).
 
 ### 4.2. Auth (JWT Bearer) — có thực, KHÔNG document trong README_API
 - `POST /api/auth/login` (AllowAnonymous) — trả JWT.
@@ -132,12 +143,12 @@ text
 
 ## PHẦN 7: NHIỆM VỤ TIẾP THEO
 
-### Priority 0 — Verify nốt (BẮT BUỘC trước khi làm task lớn)
+### Priority 0 — Import lại inpro_v5 (verify toàn bộ fix)
 | # | Task | Cách làm |
 |---|------|----------|
-| P0.1 | Verify DB runtime | Cài `sqlcmd` HOẶC query qua API (`/api/content-types`, `/api/themes/{id}/templates`) khi backend chạy |
-| P0.2 | ~~Verify `cache: 'no-store'`~~ | ✅ DONE — dùng axios + `NO_CACHE_HEADERS` + `force-dynamic` |
-| P0.3 | ~~Verify templates theme active~~ | ✅ DONE — Parser đã fix (mục 4.10); cần re-import theme để DB có `page_*` |
+| P0.1 | Import lại theme | `POST /api/debug/import-theme` (upload zip inpro_v5) → `POST /api/debug/generate-schema/{themeId}?siteId=2FD0078F-...` |
+| P0.2 | Verify kết quả | `news`/`service` field > 0 + type đúng (media/datetime/rich_text); `page` content type tồn tại; `cms_entry_blocks` có block cho gioi-thieu/lien-he; menus 3 + items |
+| P0.3 | Verify Public Site | `/gioi-thieu`, `/lien-he`, `/tin-tuc`, `/tin-tuc/{slug}` render đúng |
 
 ### Priority 1 — Sửa GAP
 | # | Task | Giá trị |
@@ -162,3 +173,4 @@ text
 4. [✅ RESOLVED] `cache:'no-store'` — không áp dụng (dùng axios + `NO_CACHE_HEADERS` + `force-dynamic`).
 5. [✅ FIXED] Parser `page_*` — `ThemeImporter.cs` đã đọc mọi `.html` (mục 4.10). Cần re-import theme để DB cập nhật.
 6. [✅ DONE] Auto-Extract schema: Parser propagate collection + heuristic type + page/block seeding (mục 4.12).
+7. [🔄 PENDING] DB đã reset sạch (mục 4.0) — chờ import lại `inpro_v5` để verify thực tế toàn bộ fix (Parser + heuristic type + page/block + route_slug).

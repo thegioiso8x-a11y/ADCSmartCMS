@@ -46,16 +46,45 @@ function pickTemplate(templates: Record<string, ThemeTemplate>, key: string | nu
   return templates['page_home'] ?? templates['layout_master'] ?? null;
 }
 
-/** Chuyển entry -> object phẳng cho Liquid (base_data + localized_data + title/slug). */
-function entryToLiquidData(entry: FilteredEntryItem): Record<string, unknown> {
+/** Slugify về ASCII gạch nối (bỏ dấu tiếng Việt) — dùng khi slug DB thiếu/có dấu. */
+function slugify(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // bỏ dấu thanh
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** Chuyển entry -> object phẳng cho Liquid (base_data + localized_data + title/slug + url). */
+function entryToLiquidData(entry: FilteredEntryItem, routePrefix = ''): Record<string, unknown> {
+  // slug chuẩn: ưu tiên slug DB; nếu thiếu/có dấu -> slugify. TUYỆT ĐỐI không dùng title làm URL.
+  const rawSlug = (entry.slug ?? '').trim();
+  const slug = rawSlug ? slugify(rawSlug) : '';
+  // url = /<routePrefix>/<slug> để link detail (data-cms-link="detail") trỏ đúng trang chi tiết.
+  const url = routePrefix && slug ? `/${routePrefix}/${slug}` : slug ? `/${slug}` : '';
   return {
     id: entry.entryId,
     title: entry.title ?? '',
-    slug: entry.slug ?? '',
+    slug,
+    url,
     published_at: entry.publishedAt ?? '',
     ...parseJsonObject(entry.baseData),
     ...parseJsonObject(entry.localizedData),
   };
+}
+
+/** Quét các api_id collection được nhúng trong compiled_html: `collections.<api_id>`. */
+function extractCollectionApiIds(compiledHtml: string): string[] {
+  const ids = new Set<string>();
+  const re = /collections\.([a-zA-Z0-9_]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(compiledHtml)) !== null) {
+    if (m[1]) ids.add(m[1]);
+  }
+  return Array.from(ids);
 }
 
 /** Sinh metadata SEO từ dữ liệu entry (nếu có). */
@@ -115,8 +144,53 @@ export default async function PublicPage({ params }: PageProps) {
   let formFields: PublicFormField[] = [];
   let formCode = '';
 
-  if (isHome) {
-    // Trang chủ: lấy các block home_hero, home_services từ entry mới nhất.
+  // Template page_* (page_home, page_gioi_thieu, page_lien_he...): render blocks + collections nhúng.
+  const isPageTemplate = Boolean(template && (template.templateType === 'page' || template.templateKey.startsWith('page_')));
+
+  if (isPageTemplate && template) {
+    // Tìm entry 'page' tương ứng: home -> entry mới nhất; page khác -> theo slug (page_gioi_thieu -> gioi-thieu).
+    let pageEntry: FilteredEntryItem | null = null;
+    if (isHome) {
+      const { items } = await loadEntries(null, 1, 1);
+      pageEntry = items[0] ?? null;
+    } else {
+      const pageSlug = slug[slug.length - 1] ?? '';
+      pageEntry = await findEntryBySlug('page', pageSlug);
+    }
+
+    // Map blocks: Record<zone_key, Record<string, unknown>> (merge fallback vào entry).
+    const blocksMap: Record<string, Record<string, unknown>> = {};
+    let entryData: Record<string, unknown> = pageEntry ? entryToLiquidData(pageEntry) : {};
+    if (pageEntry) {
+      const rawBlocks = await loadEntryBlocks(pageEntry.entryId);
+      for (const b of rawBlocks) {
+        if (!b.isVisible) continue;
+        blocksMap[b.zoneKey] = { zone_key: b.zoneKey, sort_order: b.sortOrder, ...parseJsonObject(b.blockData) };
+      }
+      // Merge fallback: field phẳng của entry (nếu template dùng {{ entry.f }} ngoài block).
+      entryData = { ...entryData, ...blocksMap };
+    }
+
+    // Quét collections.<api_id> trong compiled_html -> load entries cho từng collection.
+    const collectionApiIds = extractCollectionApiIds(template.compiledHtml);
+    const collections: Record<string, Record<string, unknown>[]> = {};
+    await Promise.all(
+      collectionApiIds.map(async (apiId) => {
+        const { items } = await loadEntries(apiId, 1, 50);
+        // routePrefix = route_slug của content type (nếu có) để link detail đúng.
+        const routePrefix = Object.entries(routeSlugMap).find(([, v]) => v === apiId)?.[0] ?? apiId;
+        collections[apiId] = items.map((e) => entryToLiquidData(e, routePrefix));
+      })
+    );
+
+    pageData = {
+      page_title: pageEntry?.title ?? (isHome ? 'Trang chủ' : slug.join(' / ')),
+      entry: entryData,
+      blocks: blocksMap,
+      collections,
+    };
+  } else if (isHome) {
+    // Trang chủ (fallback khi không có template page): lấy block từ entry mới nhất.
     const { items } = await loadEntries(null, 1, 1);
     const firstEntry = items[0];
     let blocks: Record<string, unknown>[] = [];
@@ -135,10 +209,12 @@ export default async function PublicPage({ params }: PageProps) {
   } else if (isList) {
     // Danh sách: dùng content type api_id (đã resolve alias route_slug).
     const { items } = await loadEntries(contentTypeApiId, 1, 20);
+    // routePrefix = segment URL gốc (VD 'tin-tuc') để link detail trỏ đúng /tin-tuc/<slug>.
+    const routePrefix = slug[0] ?? contentTypeApiId;
     pageData = {
       page_title: contentTypeApiId,
       total: items.length > 0 ? items[0].totalRecords : 0,
-      entries: items.map(entryToLiquidData),
+      entries: items.map((e) => entryToLiquidData(e, routePrefix)),
     };
   } else if (isDetail) {
     // Chi tiết: content type api_id (đã resolve alias), segment cuối = slug bài viết.
@@ -185,9 +261,11 @@ export default async function PublicPage({ params }: PageProps) {
 
   let rawHtml = template ? await renderLiquid(template.compiledHtml, liquidData) : '';
 
-  // 5) Trang con: ghép ruột <main> của template con vào layout_master (giữ head/CSS/header/footer).
+  // 5) Ghép ruột <main> của template (page_home/page_*/list_*/detail_*) vào layout_master
+  //    để LUÔN giữ <head> (CSS/JS), :root variables, <header> và <footer> của theme.
+  //    Áp dụng cho CẢ trang chủ (page_home) — trước đây bỏ sót do điều kiện !isHome.
   const layout = activeTemplates['layout_master'];
-  if (template && layout && template.templateKey !== 'layout_master' && !isHome) {
+  if (template && layout && template.templateKey !== 'layout_master') {
     const layoutHtml = await renderLiquid(layout.compiledHtml, liquidData);
     rawHtml = composeWithLayout(layoutHtml, rawHtml);
   }

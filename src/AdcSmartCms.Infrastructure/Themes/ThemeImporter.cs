@@ -20,12 +20,14 @@ public sealed class ThemeImporter : IThemeImporter
     private readonly IThemeLinter _linter;
     private readonly IThemeParser _parser;
     private readonly IThemeRepository _repository;
+    private readonly IHtmlToLiquidConverter _liquidConverter;
 
-    public ThemeImporter(IThemeLinter linter, IThemeParser parser, IThemeRepository repository)
+    public ThemeImporter(IThemeLinter linter, IThemeParser parser, IThemeRepository repository, IHtmlToLiquidConverter liquidConverter)
     {
         _linter = linter;
         _parser = parser;
         _repository = repository;
+        _liquidConverter = liquidConverter;
     }
 
     public async Task<ThemeImportResult> ImportAsync(Stream zipStream, ThemeImportRequest request, CancellationToken ct)
@@ -101,14 +103,44 @@ public sealed class ThemeImporter : IThemeImporter
                 schemaJson = JsonSerializer.Serialize(_parser.ParseHtml(html), SchemaJson);
             }
 
-            result.Add(new ThemeTemplateInsert(key, type, html, schemaJson));
+            // raw_html = HTML gốc (source of truth); compiled_html = bản convert Liquid theo template_type.
+            var compiled = _liquidConverter.Convert(html, type, key);
+            result.Add(new ThemeTemplateInsert(key, type, compiled, schemaJson, html));
         }
 
         // Đảm bảo luôn có layout_master (linter đã bắt buộc index.html, nhưng phòng hờ).
         if (!seenKeys.Contains(LayoutMasterKey))
-            result.Insert(0, new ThemeTemplateInsert(LayoutMasterKey, LayoutType, indexHtml, indexSchemaJson));
+            result.Insert(0, new ThemeTemplateInsert(LayoutMasterKey, LayoutType,
+                _liquidConverter.Convert(indexHtml, LayoutType, LayoutMasterKey), indexSchemaJson, indexHtml));
+
+        // Q3: Bóc <main> của index.html thành template page_home (type 'page') để PageBlockSeeder
+        // gắn block vào cms_entry_blocks cho trang chủ. Chỉ tạo khi chưa có page_home và index có <main>.
+        if (!seenKeys.Contains("page_home"))
+        {
+            var mainHtml = ExtractMainHtml(indexHtml);
+            if (!string.IsNullOrWhiteSpace(mainHtml))
+            {
+                seenKeys.Add("page_home");
+                result.Add(new ThemeTemplateInsert("page_home", "page",
+                    _liquidConverter.Convert(mainHtml, "page", "page_home"),
+                    JsonSerializer.Serialize(_parser.ParseHtml(mainHtml), SchemaJson), mainHtml));
+            }
+        }
 
         return result;
+    }
+
+    /// <summary>
+    /// Lấy inner HTML của thẻ &lt;main&gt; đầu tiên trong index.html (dùng HtmlAgilityPack).
+    /// Trả chuỗi rỗng nếu không có &lt;main&gt;.
+    /// </summary>
+    private static string ExtractMainHtml(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return string.Empty;
+        var doc = new HtmlAgilityPack.HtmlDocument();
+        doc.LoadHtml(html);
+        var main = doc.DocumentNode.SelectSingleNode("//main");
+        return main?.InnerHtml?.Trim() ?? string.Empty;
     }
 
     /// <summary>

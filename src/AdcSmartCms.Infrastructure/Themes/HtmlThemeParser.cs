@@ -14,10 +14,11 @@ public sealed class HtmlThemeParser : IThemeParser
     {
         var regions = new List<ParsedRegion>();
         var fields = new List<ParsedField>();
+        var fieldValues = new List<ParsedFieldValue>();
         var warnings = new List<string>();
 
         if (string.IsNullOrWhiteSpace(htmlContent))
-            return new ParsedHtmlResult(regions, fields, warnings);
+            return new ParsedHtmlResult(regions, fields, warnings, fieldValues);
 
         var doc = new HtmlDocument();
         doc.LoadHtml(htmlContent);
@@ -25,7 +26,7 @@ public sealed class HtmlThemeParser : IThemeParser
         // Thứ tự theo vị trí xuất hiện trong tài liệu
         var nodes = doc.DocumentNode.SelectNodes($"//*[@{RegionAttr} or @{FieldAttr}]");
         if (nodes is null)
-            return new ParsedHtmlResult(regions, fields, warnings);
+            return new ParsedHtmlResult(regions, fields, warnings, fieldValues);
 
         foreach (var node in nodes)
         {
@@ -62,10 +63,44 @@ public sealed class HtmlThemeParser : IThemeParser
                 var effectiveType = type.Length > 0 ? type : InferFieldType(node, key);
 
                 fields.Add(new ParsedField(key, effectiveType, node.Name, node.Line, cmsAttrs));
+
+                // Bóc giá trị mẫu CHỈ khi field thuộc 1 collection (để seed entry mẫu).
+                if (cmsAttrs.TryGetValue("data-cms-collection", out var collection) && !string.IsNullOrWhiteSpace(collection))
+                {
+                    var sampleValue = ExtractSampleValue(node, effectiveType);
+                    if (sampleValue.Length > 0)
+                        fieldValues.Add(new ParsedFieldValue(collection.Trim(), key, effectiveType, sampleValue));
+                }
             }
         }
 
-        return new ParsedHtmlResult(regions, fields, warnings);
+        return new ParsedHtmlResult(regions, fields, warnings, fieldValues);
+    }
+
+    /// <summary>
+    /// Bóc giá trị mẫu từ 1 node data-cms-field theo kiểu field:
+    ///  - media: lấy src của &lt;img&gt;/&lt;source&gt; (hoặc chính node nếu là img).
+    ///  - rich_text: lấy inner HTML (giữ thẻ định dạng).
+    ///  - còn lại: lấy text đã trim/gộp khoảng trắng.
+    /// </summary>
+    private static string ExtractSampleValue(HtmlNode node, string fieldType)
+    {
+        switch (fieldType)
+        {
+            case "media":
+                if (node.Name.Equals("img", StringComparison.OrdinalIgnoreCase)
+                    || node.Name.Equals("source", StringComparison.OrdinalIgnoreCase))
+                    return node.GetAttributeValue("src", string.Empty).Trim();
+                var mediaChild = node.SelectSingleNode(".//img | .//source");
+                return mediaChild?.GetAttributeValue("src", string.Empty).Trim() ?? string.Empty;
+
+            case "rich_text":
+                return node.InnerHtml?.Trim() ?? string.Empty;
+
+            default:
+                var text = node.InnerText ?? string.Empty;
+                return System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
+        }
     }
 
     /// <summary>
@@ -100,3 +135,4 @@ public sealed class HtmlThemeParser : IThemeParser
         return "string";
     }
 }
+
