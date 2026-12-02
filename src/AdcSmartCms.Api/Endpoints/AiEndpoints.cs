@@ -13,7 +13,7 @@ public static class AiEndpoints
                 return Results.BadRequest(new { error = "Cần ít nhất title hoặc content." });
 
             return Results.Ok(await ai.GenerateSeoAsync(request, ct));
-        });
+        }).RequireAuthorization();
 
         // POST /api/ai/translate: dịch văn bản (Mock).
         app.MapPost("/api/ai/translate", async (AiTranslateRequest request, IAiService ai, CancellationToken ct) =>
@@ -30,7 +30,7 @@ public static class AiEndpoints
                 request.TargetLang,
                 "mock",
                 true));
-        });
+        }).RequireAuthorization();
 
         // ---------- AI Settings CRUD (chỉ super admin) ----------
 

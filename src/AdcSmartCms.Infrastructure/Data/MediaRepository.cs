@@ -35,6 +35,11 @@ public sealed class MediaRepository : IMediaRepository
         VALUES (@SiteId, @ParentId, @FolderName, @FolderPath);
         """;
 
+    private const string FolderBelongsToSiteSql = """
+        SELECT COUNT(1) FROM dbo.cms_media_folders
+        WHERE id = @FolderId AND site_id = @SiteId;
+        """;
+
     // ---------- Assets ----------
 
     private const string SelectAssetColumns = """
@@ -133,6 +138,16 @@ public sealed class MediaRepository : IMediaRepository
         var rows = await conn.QueryAsync<MediaAssetDto>(new CommandDefinition(
             SelectAssetsSql, new { SiteId = siteId, FolderId = folderId }, cancellationToken: ct));
         return rows.ToList();
+    }
+
+    public async Task<bool> FolderBelongsToSiteAsync(Guid folderId, Guid siteId, CancellationToken ct)
+    {
+        using var conn = _factory.CreateConnection();
+        if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
+
+        var count = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            FolderBelongsToSiteSql, new { FolderId = folderId, SiteId = siteId }, cancellationToken: ct));
+        return count > 0;
     }
 
     public async Task<MediaAssetDto?> GetAssetByIdAsync(Guid id, CancellationToken ct)

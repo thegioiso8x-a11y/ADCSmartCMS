@@ -9,7 +9,7 @@ public static class ContentEndpoints
     {
         // GET /api/content-types?siteId=...: danh sách content type (dùng chung + riêng của site nếu có siteId).
         app.MapGet("/api/content-types", async (Guid? siteId, IContentRepository repo, CancellationToken ct) =>
-            Results.Ok(await repo.GetContentTypesAsync(siteId, ct)));
+            Results.Ok(await repo.GetContentTypesAsync(siteId, ct))).AllowAnonymous();
 
         // GET /api/content-types/{apiId}/fields?siteId=...: danh sách trường động của 1 content type.
         app.MapGet("/api/content-types/{apiId}/fields", async (string apiId, Guid? siteId, IContentRepository repo, CancellationToken ct) =>
@@ -18,7 +18,7 @@ public static class ContentEndpoints
             return fields is null
                 ? Results.NotFound(new { error = $"Không tìm thấy content type api_id '{apiId}'." })
                 : Results.Ok(fields);
-        });
+        }).AllowAnonymous();
 
         // ---------- CRUD Content Types ----------
 
@@ -112,7 +112,7 @@ public static class ContentEndpoints
                 ? Results.NotFound(new { error = $"Không tìm thấy content type api_id '{request.ContentTypeApiId}'." })
                 : Results.Json(new { entryId = result.EntryId, localeId = result.LocaleId, contentTypeId = result.ContentTypeId, status = result.Status },
                     statusCode: StatusCodes.Status201Created);
-        });
+        }).RequireAuthorization();
 
         // GET /api/entries/{entryId}: chi tiết 1 entry theo locale (mặc định 'vi').
         app.MapGet("/api/entries/{entryId:guid}", async (Guid entryId, string? locale, IContentRepository repo, CancellationToken ct) =>
@@ -122,7 +122,7 @@ public static class ContentEndpoints
             return entry is null
                 ? Results.NotFound(new { error = $"Không tìm thấy entry '{entryId}' với locale '{loc}'." })
                 : Results.Ok(entry);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         // GET /api/entries/filter: gọi SP usp_cms_dynamic_filter_entries (bộ lọc đa chiều + facet counts).
         app.MapGet("/api/entries/filter", async (
@@ -169,7 +169,7 @@ public static class ContentEndpoints
             return result is null
                 ? Results.NotFound(new { error = $"Không tìm thấy entry '{entryId}'." })
                 : Results.Ok(new { entryId = result.EntryId, status = result.Status, publishedAt = result.PublishedAt });
-        });
+        }).RequireAuthorization();
 
         // PUT /api/entries/{entryId}: cập nhật entry (base_data + locale title/slug/localized_data) rồi đồng bộ index.
         app.MapPut("/api/entries/{entryId:guid}", async (Guid entryId, UpdateEntryRequest request, IContentRepository repo, CancellationToken ct) =>
@@ -203,7 +203,7 @@ public static class ContentEndpoints
 
         // GET /api/entries/{entryId}/versions: lịch sử phiên bản (version_number DESC).
         app.MapGet("/api/entries/{entryId:guid}/versions", async (Guid entryId, IContentRepository repo, CancellationToken ct) =>
-            Results.Ok(await repo.GetVersionsAsync(entryId, ct)));
+            Results.Ok(await repo.GetVersionsAsync(entryId, ct))).RequireAuthorization();
 
         // ---------- Page Builder: cms_entry_blocks ----------
 

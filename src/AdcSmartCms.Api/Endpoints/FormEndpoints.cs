@@ -35,7 +35,7 @@ public static class FormEndpoints
             return result is null
                 ? Results.NotFound(new { error = $"Không tìm thấy form '{formCode}' (hoặc form đang tắt) cho site '{siteId}'." })
                 : Results.Json(result, statusCode: StatusCodes.Status201Created);
-        });
+        }).AllowAnonymous();
 
         // ---------- CRUD định nghĩa form (cms_forms) ----------
 

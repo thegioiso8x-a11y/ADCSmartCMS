@@ -55,12 +55,23 @@ public static class MediaEndpoints
             if (siteId is null || siteId == Guid.Empty)
                 return Results.BadRequest(new { error = "siteId là bắt buộc." });
 
+            // Allowlist phần mở rộng an toàn (.exe/.html/.js/.bat/.sh và mọi loại khác bị chặn).
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (!MediaUploadPolicy.IsAllowedExtension(ext))
+                return Results.BadRequest(new { error = $"Định dạng tệp không được phép. Chỉ cho phép: {MediaUploadPolicy.AllowedExtensionsDisplay}." });
+
+            if (!MediaUploadPolicy.IsWithinSizeLimit(file.Length))
+                return Results.BadRequest(new { error = $"Tệp vượt quá dung lượng tối đa {MediaUploadPolicy.MaxFileSizeBytes / (1024 * 1024)}MB." });
+
+            // folderId (nếu có) phải thuộc đúng site hiện tại, tránh ghi chéo site.
+            if (folderId is { } fid && !await repo.FolderBelongsToSiteAsync(fid, siteId.Value, ct))
+                return Results.BadRequest(new { error = "folderId không tồn tại hoặc không thuộc site này." });
+
             // Đảm bảo thư mục uploads tồn tại.
             var uploadsDir = Path.Combine(env.ContentRootPath, UploadsRoot);
             Directory.CreateDirectory(uploadsDir);
 
             // Tên file duy nhất: {guid}{ext} để tránh trùng.
-            var ext = Path.GetExtension(file.FileName);
             var storedName = $"{Guid.NewGuid():N}{ext}";
             var physicalPath = Path.Combine(uploadsDir, storedName);
 

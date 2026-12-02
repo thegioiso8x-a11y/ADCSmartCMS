@@ -28,7 +28,7 @@ public static class RbacEndpoints
                 allowedFields = result.AllowedFields,
                 reason = result.Reason
             });
-        });
+        }).RequireAuthorization();
 
         // GET /api/rbac/users/{userId}/roles?siteId=...: danh sách role_code của user trong site.
         app.MapGet("/api/rbac/users/{userId:guid}/roles", async (Guid userId, Guid? siteId, IRbacService rbac, CancellationToken ct) =>
@@ -37,7 +37,7 @@ public static class RbacEndpoints
                 return Results.BadRequest(new { error = "siteId là bắt buộc." });
 
             return Results.Ok(new { userId, siteId, roles = await rbac.GetUserRolesAsync(userId, siteId.Value, ct) });
-        });
+        }).RequireAuthorization();
 
         // GET /api/rbac/users/{userId}/permissions?siteId=...: danh sách permission chi tiết của user.
         app.MapGet("/api/rbac/users/{userId:guid}/permissions", async (Guid userId, Guid? siteId, IRbacService rbac, CancellationToken ct) =>
@@ -46,7 +46,7 @@ public static class RbacEndpoints
                 return Results.BadRequest(new { error = "siteId là bắt buộc." });
 
             return Results.Ok(await rbac.GetUserPermissionsAsync(userId, siteId.Value, ct));
-        });
+        }).RequireAuthorization();
 
         // ---------- Quản lý role & gán role ----------
 

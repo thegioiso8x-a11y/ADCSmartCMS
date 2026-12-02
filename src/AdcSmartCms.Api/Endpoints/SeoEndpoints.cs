@@ -31,7 +31,7 @@ public static class SeoEndpoints
             sb.Append("</urlset>\n");
 
             return Results.Content(sb.ToString(), "application/xml", Encoding.UTF8);
-        });
+        }).AllowAnonymous();
 
         return app;
     }

@@ -35,7 +35,7 @@ public static class EcommerceEndpoints
             return variant is null
                 ? Results.Conflict(new { error = "Entry không tồn tại trong site hoặc skuCode đã tồn tại." })
                 : Results.Json(variant, statusCode: StatusCodes.Status201Created);
-        });
+        }).RequireAuthorization();
 
         // GET /api/ecommerce/variants?entryId=...: danh sách biến thể của 1 sản phẩm.
         app.MapGet("/api/ecommerce/variants", async (Guid? entryId, IEcommerceRepository repo, CancellationToken ct) =>
@@ -44,7 +44,7 @@ public static class EcommerceEndpoints
                 return Results.BadRequest(new { error = "entryId là bắt buộc." });
 
             return Results.Ok(await repo.GetVariantsByEntryAsync(entryId.Value, ct));
-        });
+        }).AllowAnonymous();
 
         // PUT /api/ecommerce/variants/{variantId}: cập nhật price, sale_price, stock_quantity, variant_options.
         app.MapPut("/api/ecommerce/variants/{variantId:guid}", async (Guid variantId, UpdateVariantRequest request, IEcommerceRepository repo, CancellationToken ct) =>
@@ -103,7 +103,7 @@ public static class EcommerceEndpoints
             return result is null
                 ? Results.Conflict(new { error = $"couponCode '{request.CouponCode}' đã tồn tại trong site." })
                 : Results.Json(result, statusCode: StatusCodes.Status201Created);
-        });
+        }).RequireAuthorization();
 
         // POST /api/ecommerce/promotions/validate: kiểm tra mã + tính số tiền giảm.
         app.MapPost("/api/ecommerce/promotions/validate", async (ValidatePromotionRequest request, IEcommerceRepository repo, CancellationToken ct) =>
@@ -116,7 +116,7 @@ public static class EcommerceEndpoints
                 return Results.BadRequest(new { error = "orderAmount không được âm." });
 
             return Results.Ok(await repo.ValidatePromotionAsync(request, ct));
-        });
+        }).AllowAnonymous();
 
         // GET /api/ecommerce/promotions?siteId=...: danh sách mã giảm giá của site (mới nhất trước).
         app.MapGet("/api/ecommerce/promotions", async (Guid? siteId, IEcommerceRepository repo, CancellationToken ct) =>
@@ -171,7 +171,7 @@ public static class EcommerceEndpoints
             {
                 return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
             }
-        });
+        }).AllowAnonymous();
 
         // GET /api/ecommerce/orders?siteId=...&orderStatus=...: danh sách đơn hàng (mới nhất trước).
         app.MapGet("/api/ecommerce/orders", async (Guid? siteId, string? orderStatus, IEcommerceRepository repo, CancellationToken ct) =>

@@ -76,6 +76,9 @@ public interface IMediaRepository
     /// <summary>Danh sách asset của site, lọc theo folderId (null = tất cả).</summary>
     Task<IReadOnlyList<MediaAssetDto>> GetAssetsByFolderAsync(Guid siteId, Guid? folderId, CancellationToken ct);
 
+    /// <summary>Kiểm tra folder thuộc đúng site (chặn upload/ghi chéo site).</summary>
+    Task<bool> FolderBelongsToSiteAsync(Guid folderId, Guid siteId, CancellationToken ct);
+
     /// <summary>Lấy 1 asset theo id; null nếu không tồn tại.</summary>
     Task<MediaAssetDto?> GetAssetByIdAsync(Guid id, CancellationToken ct);
 

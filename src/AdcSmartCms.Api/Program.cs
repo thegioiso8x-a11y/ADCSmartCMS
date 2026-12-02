@@ -37,8 +37,11 @@ TypeAdapterConfig.GlobalSettings.Scan(typeof(Program).Assembly, typeof(CmsSiteDt
 var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>() ?? new JwtSettings();
 if (string.IsNullOrWhiteSpace(jwtSettings.Secret) || jwtSettings.Secret.Length < 32)
 {
-    // Fallback an toàn cho môi trường dev khi chưa cấu hình appsettings (>= 32 ký tự cho HMAC-SHA256).
-    jwtSettings.Secret = "ADC_SmartCMS_DEV_ONLY_SECRET_KEY_CHANGE_ME_0123456789";
+    // Không hardcode secret trong mã nguồn: cấu hình qua appsettings.Development.json (local),
+    // User Secrets hoặc biến môi trường JwtSettings__Secret.
+    throw new InvalidOperationException(
+        "JwtSettings:Secret chưa được cấu hình hoặc ngắn hơn 32 ký tự. " +
+        "Đặt giá trị trong appsettings.Development.json (không commit) hoặc User Secrets/biến môi trường JwtSettings__Secret.");
 }
 // Đăng ký instance đã chuẩn hóa (đảm bảo Secret fallback được dùng chung cho cả ký và xác thực token).
 builder.Services.AddSingleton(jwtSettings);
@@ -91,6 +94,13 @@ builder.Services.AddSingleton<IAuthService, AuthService>();
 
 var app = builder.Build();
     app.UseCors("AllowAll");
+
+// Chống MIME sniffing cho mọi response (đặc biệt file tĩnh phục vụ từ /uploads).
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    await next();
+});
 
 // Phục vụ file tĩnh trong thư mục /uploads/ (ảnh, tài liệu media) qua URL /uploads/{file}.
 // Lưu ý: file được lưu ở ContentRootPath/uploads (ngoài wwwroot), nên phải cấu hình PhysicalFileProvider
@@ -182,5 +192,8 @@ app.MapAiEndpoints();
 app.Run();
 
 public sealed record ParseHtmlRequest(string Html);
+
+// Cho phép test project dùng WebApplicationFactory<Program>.
+public partial class Program { }
 
 

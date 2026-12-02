@@ -30,32 +30,9 @@ public static class AuthEndpoints
             }
         }).AllowAnonymous();
 
-        // POST /api/auth/register: (dùng để test) hash password và lưu vào cms_users.
-        app.MapPost("/api/auth/register", async (RegisterRequest request, IAuthService auth, CancellationToken ct) =>
-        {
-            if (string.IsNullOrWhiteSpace(request.Email))
-                return Results.BadRequest(new { error = "email là bắt buộc." });
-            if (string.IsNullOrWhiteSpace(request.Password))
-                return Results.BadRequest(new { error = "password là bắt buộc." });
-            if (request.Password.Length < 6)
-                return Results.BadRequest(new { error = "password phải có ít nhất 6 ký tự." });
-            if (string.IsNullOrWhiteSpace(request.FullName))
-                return Results.BadRequest(new { error = "fullName là bắt buộc." });
-
-            try
-            {
-                var result = await auth.RegisterAsync(request, ct);
-                return result is null
-                    ? Results.Conflict(new { error = $"Email '{request.Email}' đã tồn tại." })
-                    : Results.Json(result, statusCode: StatusCodes.Status201Created);
-            }
-            catch (Exception ex)
-            {
-                // Trả lỗi rõ ràng thay vì 500 mờ (thường do DB không kết nối được).
-                return Results.Json(new { error = "Đăng ký thất bại (lỗi hệ thống).", detail = ex.Message },
-                    statusCode: StatusCodes.Status500InternalServerError);
-            }
-        }).AllowAnonymous();
+        // POST /api/auth/register: đã vô hiệu hóa — luôn trả 404, không bind body/không chạm DB.
+        app.MapPost("/api/auth/register", () =>
+            Results.NotFound("Tính năng đăng ký công khai đã bị vô hiệu hóa.")).AllowAnonymous();
 
         // GET /api/auth/me: trả thông tin user từ JWT (yêu cầu đã đăng nhập).
         app.MapGet("/api/auth/me", (HttpContext http) =>

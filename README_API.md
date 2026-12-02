@@ -4,6 +4,8 @@ Base URL mặc định: `http://localhost:5088`
 Tất cả body/response dùng `application/json` (trừ sitemap trả `application/xml` và import-theme dùng `multipart/form-data`).
 `siteId` là GUID của site (ví dụ `tech_store`: `2FD0078F-0043-4083-B34F-4BDF7BF6A604`).
 
+> Mặc định endpoint yêu cầu `Authorization: Bearer <jwt>`; chỉ các endpoint được ghi rõ `(AllowAnonymous)` mới gọi được không cần token.
+
 ---
 
 ## 1. Debug (kiểm thử nội bộ, không lưu DB)
@@ -18,6 +20,8 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 | POST | `/api/debug/reparse-schema/{themeId}` | Re-parse `extracted_schema` từ `raw_html` (fallback `compiled_html`) bằng Parser mới — dùng khi Parser đã sửa mà schema cũ chưa cập nhật | Route: `themeId` (GUID). Trả `{ templatesReparsed, fieldsExtractedTotal }` |
 
 > `generate-schema` tự động: (1) tạo content type theo `(site_id, api_id)`, luôn tạo `page` (single) khi có template `page_*`; (2) UPDATE `field_type` khi field tồn tại nhưng type khác; (3) seed menu từ `layout_master`; (4) seed page entry + block vào `cms_entry_blocks`.
+>
+> Yêu cầu Bearer token: `import-theme`, `generate-schema`, `reparse-schema` (thao tác ghi file/DB). `mapster-check`, `parse-html`, `lint-theme` vẫn AllowAnonymous.
 
 ---
 
@@ -70,11 +74,11 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| GET | `/api/content-types` | Danh sách content type (dùng chung + riêng của site). Trả kèm `routeSlug` (alias SEO, VD `news`→`tin-tuc`) | Query: `siteId` (tùy chọn) |
+| GET | `/api/content-types` | Danh sách content type (dùng chung + riêng của site). Trả kèm `routeSlug` (alias SEO, VD `news`→`tin-tuc`) (AllowAnonymous) | Query: `siteId` (tùy chọn) |
 | POST | `/api/content-types` | Tạo content type mới | Body: `siteId` (null = dùng chung), `apiId` (bắt buộc), `displayName` (bắt buộc), `kind` (mặc định `collection`), `description`, `isLocalized`, `enableVersioning`, `enableWorkflow` |
 | PUT | `/api/content-types/{id}` | Cập nhật content type (null = giữ nguyên) | Route: `id`; Body: `displayName`, `kind`, `description`, `isLocalized`, `enableVersioning`, `enableWorkflow` |
 | DELETE | `/api/content-types/{id}` | Xóa content type (cascade xóa fields) | Route: `id` |
-| GET | `/api/content-types/{apiId}/fields` | Danh sách trường động của 1 content type | Route: `apiId`; Query: `siteId` (tùy chọn) |
+| GET | `/api/content-types/{apiId}/fields` | Danh sách trường động của 1 content type (AllowAnonymous) | Route: `apiId`; Query: `siteId` (tùy chọn) |
 | POST | `/api/content-types/{contentTypeId}/fields` | Tạo field mới | Route: `contentTypeId`; Body: `fieldKey` (bắt buộc), `displayLabel` (bắt buộc), `fieldType` (bắt buộc), `isRequired`, `isUnique`, `isLocalized`, `isSearchable`, `isIndexed`, `isFilterable`, `filterType`, `sortOrder` |
 | PUT | `/api/content-types/fields/{fieldId}` | Cập nhật field (null = giữ nguyên) | Route: `fieldId`; Body: `displayLabel`, `fieldType`, `isRequired`, `isUnique`, `isLocalized`, `isSearchable`, `isIndexed`, `isFilterable`, `filterType`, `sortOrder` |
 | DELETE | `/api/content-types/fields/{fieldId}` | Xóa field | Route: `fieldId` |
@@ -112,7 +116,7 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| GET | `/api/seo/sitemap` | Xuất `sitemap.xml` (entry `published` + `is_indexable = 1`) | Query: `siteId` (bắt buộc) |
+| GET | `/api/seo/sitemap` | Xuất `sitemap.xml` (entry `published` + `is_indexable = 1`) (AllowAnonymous) | Query: `siteId` (bắt buộc) |
 | GET | `/api/seo/redirects` | Danh sách redirect của site (mới nhất trước) | Query: `siteId` (bắt buộc) |
 | GET | `/api/seo/redirects/{id}` | Chi tiết 1 redirect | Route: `id` |
 | POST | `/api/seo/redirects` | Tạo redirect 301/302/307/308 | Body: `siteId` (bắt buộc), `oldPath` (bắt buộc), `newPath` (bắt buộc), `statusCode` (mặc định `301`), `isRegex` (mặc định `false`), `note` |
@@ -127,8 +131,8 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| GET | `/api/menus` | Trả cây menu đa cấp (sắp theo `hierarchy_path`) | Query: `siteId` (bắt buộc), `menuCode` (bắt buộc) |
-| GET | `/api/menus/list` | Danh sách tất cả menu của site (mới nhất trước) | Query: `siteId` (bắt buộc) |
+| GET | `/api/menus` | Trả cây menu đa cấp (sắp theo `hierarchy_path`) (AllowAnonymous) | Query: `siteId` (bắt buộc), `menuCode` (bắt buộc) |
+| GET | `/api/menus/list` | Danh sách tất cả menu của site (mới nhất trước) (AllowAnonymous) | Query: `siteId` (bắt buộc) |
 | POST | `/api/menus` | Tạo menu mới | Body: `siteId` (bắt buộc), `menuCode` (bắt buộc), `menuName` (bắt buộc), `isActive` (mặc định `true`) |
 | PUT | `/api/menus/{menuId}` | Cập nhật menu gốc (null = giữ nguyên) | Route: `menuId`; Body: `menuName`, `isActive` |
 | POST | `/api/menus/{menuId}/items` | Tạo menu item (tự sinh `hierarchy_path`) | Route: `menuId`; Body: `parentId`, `titleLocales` (JSON object đa ngôn ngữ), `linkType` (`entry`\|`collection`\|`custom`), `targetEntryId`, `customUrl`, `targetBlank`, `iconClass`, `sortOrder`, `isVisible` |
@@ -144,7 +148,7 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| POST | `/api/forms/{formCode}/submit` | Nhận mọi cặp key-value, lưu vào `cms_form_submissions` (`lead_status = 'new'`) | Route: `formCode`; Query: `siteId` (bắt buộc); Body: JSON object tùy ý, ví dụ `{ "full_name": "Nguyen Van A", "phone": "0901234567" }` |
+| POST | `/api/forms/{formCode}/submit` | Nhận mọi cặp key-value, lưu vào `cms_form_submissions` (`lead_status = 'new'`) (AllowAnonymous) | Route: `formCode`; Query: `siteId` (bắt buộc); Body: JSON object tùy ý, ví dụ `{ "full_name": "Nguyen Van A", "phone": "0901234567" }` |
 | GET | `/api/forms` | Danh sách định nghĩa form của site (mới nhất trước) | Query: `siteId` (bắt buộc) |
 | GET | `/api/forms/{formId}` | Chi tiết 1 định nghĩa form | Route: `formId` |
 | POST | `/api/forms` | Tạo định nghĩa form mới | Body: `siteId` (bắt buộc), `formCode` (bắt buộc), `formName` (bắt buộc), `fieldsSchema` (JSON array), `notificationConfig` (JSON object), `successMessageLocales` (JSON object), `isActive` (mặc định `true`) |
@@ -180,14 +184,14 @@ Response `/api/rbac/check`:
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
 | POST | `/api/ecommerce/variants` | Tạo biến thể cho 1 entry | Body: `siteId`, `entryId`, `skuCode` (bắt buộc), `price`, `salePrice`, `costPrice`, `stockQuantity`, `trackInventory`, `variantOptions` (JSON object), `barcode`, `imageUrl`, `weightGram`, `isDefault`, `isActive` |
-| GET | `/api/ecommerce/variants` | Danh sách biến thể của 1 sản phẩm | Query: `entryId` (bắt buộc) |
+| GET | `/api/ecommerce/variants` | Danh sách biến thể của 1 sản phẩm (AllowAnonymous) | Query: `entryId` (bắt buộc) |
 | PUT | `/api/ecommerce/variants/{variantId}` | Cập nhật variant (null = giữ nguyên) | Route: `variantId`; Body: `price`, `salePrice`, `stockQuantity`, `variantOptions` |
 | DELETE | `/api/ecommerce/variants/{variantId}` | Xóa variant | Route: `variantId` |
 | POST | `/api/ecommerce/promotions` | Tạo mã giảm giá | Body: `siteId`, `couponCode`, `title`, `discountType` (`percentage`\|`fixed_amount`\|`free_shipping`), `discountValue`, `startAt`, `endAt`, `maxDiscountAmount`, `minOrderAmount`, `usageLimit`, `isActive` |
-| POST | `/api/ecommerce/promotions/validate` | Kiểm tra mã + tính số tiền giảm | Body: `siteId`, `couponCode`, `orderAmount` |
+| POST | `/api/ecommerce/promotions/validate` | Kiểm tra mã + tính số tiền giảm (AllowAnonymous) | Body: `siteId`, `couponCode`, `orderAmount` |
 | PUT | `/api/ecommerce/promotions/{promoId}` | Cập nhật mã giảm giá (null = giữ nguyên) | Route: `promoId`; Body: `title`, `discountValue`, `isActive` |
 | DELETE | `/api/ecommerce/promotions/{promoId}` | Xóa mã giảm giá | Route: `promoId` |
-| POST | `/api/ecommerce/orders` | Tạo đơn hàng (transaction ACID: tính tiền → áp mã → trừ tồn kho → insert order/items) | Body: `siteId`, `customerId`, `shippingInfo` (JSON object), `items` `[{ "variantId", "quantity" }]`, `couponCode`, `paymentMethod`, `shippingFee`, `taxAmount`, `customerNote` |
+| POST | `/api/ecommerce/orders` | Tạo đơn hàng (transaction ACID: tính tiền → áp mã → trừ tồn kho → insert order/items) (AllowAnonymous) | Body: `siteId`, `customerId`, `shippingInfo` (JSON object), `items` `[{ "variantId", "quantity" }]`, `couponCode`, `paymentMethod`, `shippingFee`, `taxAmount`, `customerNote` |
 | PUT | `/api/ecommerce/orders/{orderId}/status` | Cập nhật `order_status` / `payment_status` (null = giữ nguyên) | Route: `orderId`; Body: `orderStatus`, `paymentStatus` |
 | DELETE | `/api/ecommerce/orders/{orderId}` | Xóa đơn hàng (cascade xóa order_items) | Route: `orderId` |
 

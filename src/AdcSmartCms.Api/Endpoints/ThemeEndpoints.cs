@@ -130,7 +130,7 @@ public static class ThemeEndpoints
                     parsed = result.Parsed
                 }, statusCode: StatusCodes.Status201Created)
             };
-        }).DisableAntiforgery();
+        }).DisableAntiforgery().RequireAuthorization();
 
         // DEBUG (Bước 1.5): đọc extracted_schema của theme, sinh INSERT vào cms_content_types + cms_field_definitions.
         // Đồng thời bóc tách menu (<ul data-cms-menu>) từ layout_master để upsert vào cms_menus + cms_menu_items.
@@ -177,7 +177,7 @@ public static class ThemeEndpoints
                 pageSeed,
                 collectionSeed
             });
-        });
+        }).RequireAuthorization();
 
         // DEBUG (T0-FIXd): re-parse extracted_schema từ raw_html (fallback compiled_html) bằng Parser MỚI.
         // Dùng khi Parser đã sửa (propagate ancestor collection) nhưng schema cũ trong DB chưa cập nhật.
@@ -233,7 +233,7 @@ public static class ThemeEndpoints
                 compiledHtmlUpdated = compiledUpdated,
                 fieldsExtractedTotal = fieldsTotal
             });
-        });
+        }).RequireAuthorization();
 
         // GET /api/themes?siteId=...: danh sách theme (mới nhất trước).
         // siteId != null => đánh dấu IsActive cho theme đang dùng của site đó.
