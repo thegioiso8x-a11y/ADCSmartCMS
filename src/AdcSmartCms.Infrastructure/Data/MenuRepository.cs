@@ -41,6 +41,19 @@ public sealed class MenuRepository : IMenuRepository
         ORDER BY hierarchy_path, sort_order, id;
         """;
 
+    private const string SelectMenuEntryLinksSql = """
+        SELECT e.id AS EntryId,
+               ct.api_id AS ContentTypeApiId,
+               ct.route_slug AS RouteSlug,
+               (SELECT TOP 1 l.slug
+                FROM dbo.cms_entry_locales l
+                WHERE l.entry_id = e.id
+                ORDER BY CASE WHEN l.locale = 'vi' THEN 0 ELSE 1 END, l.updated_at DESC) AS EntrySlug
+        FROM dbo.cms_entries e
+        INNER JOIN dbo.cms_content_types ct ON ct.id = e.content_type_id
+        WHERE e.site_id = @SiteId AND e.id IN @EntryIds;
+        """;
+
     private const string InsertMenuSql = """
         INSERT INTO dbo.cms_menus (site_id, menu_code, menu_name, is_active)
         OUTPUT INSERTED.id, INSERTED.site_id, INSERTED.menu_code, INSERTED.menu_name,
@@ -76,10 +89,13 @@ public sealed class MenuRepository : IMenuRepository
 
     private const string UpdateMenuItemSql = """
         UPDATE dbo.cms_menu_items
-        SET title_locales = COALESCE(@TitleLocales, title_locales),
-            custom_url    = COALESCE(@CustomUrl, custom_url),
-            sort_order    = COALESCE(@SortOrder, sort_order),
-            target_blank  = COALESCE(@TargetBlank, target_blank)
+        SET title_locales    = COALESCE(@TitleLocales, title_locales),
+            custom_url       = CASE WHEN @LinkType IS NULL THEN COALESCE(@CustomUrl, custom_url) ELSE @CustomUrl END,
+            target_entry_id  = CASE WHEN @LinkType IS NULL THEN target_entry_id ELSE @TargetEntryId END,
+            link_type        = COALESCE(@LinkType, link_type),
+            sort_order       = COALESCE(@SortOrder, sort_order),
+            target_blank     = COALESCE(@TargetBlank, target_blank),
+            is_visible       = COALESCE(@IsVisible, is_visible)
         WHERE id = @ItemId AND menu_id = @MenuId;
         """;
 
@@ -152,6 +168,21 @@ public sealed class MenuRepository : IMenuRepository
         var rows = await conn.QueryAsync<MenuItemDto>(new CommandDefinition(
             SelectMenuItemsSql, new { MenuId = menuId }, cancellationToken: ct));
         return rows.ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, MenuEntryLink>> GetEntryLinksAsync(Guid siteId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, MenuEntryLink>();
+        if (entryIds.Count == 0) return result;
+
+        using var conn = await OpenAsync(ct);
+        var rows = await conn.QueryAsync<MenuEntryLink>(new CommandDefinition(
+            SelectMenuEntryLinksSql,
+            new { SiteId = siteId, EntryIds = entryIds.Distinct().ToArray() },
+            cancellationToken: ct));
+
+        foreach (var row in rows) result[row.EntryId] = row;
+        return result;
     }
 
     public async Task<MenuDto?> CreateMenuAsync(CreateMenuRequest request, CancellationToken ct)
@@ -251,6 +282,9 @@ public sealed class MenuRepository : IMenuRepository
                 ItemId = itemId,
                 TitleLocales = titleJson,                 // NVARCHAR(MAX) hoặc NULL
                 CustomUrl = request.CustomUrl,            // NVARCHAR(500) hoặc NULL
+                LinkType = string.IsNullOrWhiteSpace(request.LinkType) ? null : Ansi(request.LinkType.Trim().ToLowerInvariant(), 30),
+                request.TargetEntryId,                    // Guid? hoặc NULL (chỉ áp dụng khi có LinkType)
+                request.IsVisible,                        // bool? hoặc NULL
                 request.SortOrder,                        // int? hoặc NULL
                 request.TargetBlank                       // bool? hoặc NULL
             }, tx, cancellationToken: ct));
@@ -359,15 +393,9 @@ public sealed class MenuRepository : IMenuRepository
         return conn;
     }
 
-    /// <summary>Serialize JsonElement thành chuỗi JSON object; null/không phải object -> "{}".</summary>
-    private static string ToJsonObject(JsonElement? element)
-    {
-        if (element is not { } e || e.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return "{}";
-        if (e.ValueKind != JsonValueKind.Object)
-            throw new ArgumentException("titleLocales phải là JSON object.");
-        return e.GetRawText();
-    }
+    /// <summary>Serialize JsonElement thành chuỗi JSON object (dùng helper chung).</summary>
+    private static string ToJsonObject(JsonElement? element) =>
+        JsonHelpers.ToJsonObject(element, _ => new ArgumentException("titleLocales phải là JSON object."));
 
     private static DbString Ansi(string? value, int length) =>
         new() { Value = value ?? string.Empty, IsAnsi = true, Length = length };

@@ -15,6 +15,18 @@ public static class SeoRedirectEndpoints
             return Results.Ok(await repo.GetRedirectsAsync(siteId.Value, ct));
         }).RequireAuthorization();
 
+        // GET /api/seo/redirects/resolve?siteId=...&path=/old-path: khớp redirect (exact/regex) + tăng hits_count.
+        app.MapGet("/api/seo/redirects/resolve", async (Guid? siteId, string? path, ISeoRedirectRepository repo, CancellationToken ct) =>
+        {
+            if (siteId is null || siteId == Guid.Empty)
+                return Results.BadRequest(new { error = "siteId là bắt buộc." });
+            if (string.IsNullOrWhiteSpace(path))
+                return Results.BadRequest(new { error = "path là bắt buộc." });
+
+            var match = await repo.MatchRedirectAsync(siteId.Value, path, ct);
+            return match is null ? Results.NotFound() : Results.Ok(match);
+        }).AllowAnonymous(); // Public website gọi khi render route.
+
         // GET /api/seo/redirects/{id}: chi tiết 1 redirect.
         app.MapGet("/api/seo/redirects/{id:guid}", async (Guid id, ISeoRedirectRepository repo, CancellationToken ct) =>
         {

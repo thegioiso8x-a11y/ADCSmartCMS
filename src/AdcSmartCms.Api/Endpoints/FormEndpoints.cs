@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using AdcSmartCms.Application.Forms;
 
 namespace AdcSmartCms.Api.Endpoints;
@@ -23,6 +24,15 @@ public static class FormEndpoints
             if (body.ValueKind != JsonValueKind.Object)
                 return Results.BadRequest(new { error = "Body phải là JSON object (các cặp key-value)." });
 
+            // Validate theo fields_schema của form (required + kiểu dữ liệu cơ bản).
+            var form = await repo.GetActiveFormByCodeAsync(siteId.Value, formCode.Trim(), ct);
+            if (form is null)
+                return Results.NotFound(new { error = $"Không tìm thấy form '{formCode}' (hoặc form đang tắt) cho site '{siteId}'." });
+
+            var fieldErrors = ValidateSubmission(body, form.FieldsSchema);
+            if (fieldErrors.Count > 0)
+                return Results.BadRequest(new { error = "Dữ liệu form không hợp lệ.", fields = fieldErrors });
+
             // Metadata nguồn truy cập (UTM, page URL, IP, UserAgent) - tùy chọn.
             var tracking = JsonSerializer.Serialize(new
             {
@@ -35,7 +45,7 @@ public static class FormEndpoints
             return result is null
                 ? Results.NotFound(new { error = $"Không tìm thấy form '{formCode}' (hoặc form đang tắt) cho site '{siteId}'." })
                 : Results.Json(result, statusCode: StatusCodes.Status201Created);
-        }).AllowAnonymous();
+        }).RequireRateLimiting("form-submit").AllowAnonymous();
 
         // ---------- CRUD định nghĩa form (cms_forms) ----------
 
@@ -76,10 +86,10 @@ public static class FormEndpoints
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
-            catch (Microsoft.Data.SqlClient.SqlException ex)
+            catch (Microsoft.Data.SqlClient.SqlException)
             {
-                // CHECK constraint ISJSON trong DB bắt chuỗi JSON sai định dạng.
-                return Results.BadRequest(new { error = $"Dữ liệu JSON không hợp lệ: {ex.Message}" });
+                // CHECK constraint ISJSON trong DB bắt chuỗi JSON sai định dạng (không lộ chi tiết SQL).
+                return Results.BadRequest(new { error = "Dữ liệu JSON không hợp lệ." });
             }
 
             return created is null
@@ -99,9 +109,9 @@ public static class FormEndpoints
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
-            catch (Microsoft.Data.SqlClient.SqlException ex)
+            catch (Microsoft.Data.SqlClient.SqlException)
             {
-                return Results.BadRequest(new { error = $"Dữ liệu JSON không hợp lệ: {ex.Message}" });
+                return Results.BadRequest(new { error = "Dữ liệu JSON không hợp lệ." });
             }
 
             return updated
@@ -120,4 +130,79 @@ public static class FormEndpoints
 
         return app;
     }
+
+    /// <summary>
+    /// Validate body theo fields_schema của form (array hoặc object có 'fields').
+    /// Hỗ trợ name/field_key, required, type: text|textarea|email|tel|number. Trả danh sách lỗi (rỗng = hợp lệ).
+    /// </summary>
+    private static List<string> ValidateSubmission(JsonElement body, string? fieldsSchema)
+    {
+        var errors = new List<string>();
+        var fields = ParseFieldSchema(fieldsSchema);
+        foreach (var field in fields)
+        {
+            var name = ReadString(field, "name") ?? ReadString(field, "field_key");
+            if (string.IsNullOrWhiteSpace(name)) continue;
+
+            var required = field.TryGetProperty("required", out var req) && req.ValueKind == JsonValueKind.True;
+            var type = (ReadString(field, "type") ?? "text").Trim().ToLowerInvariant();
+            var hasValue = body.TryGetProperty(name, out var value)
+                           && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                           && !(value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString()));
+
+            if (!hasValue)
+            {
+                if (required) errors.Add($"Thiếu trường bắt buộc '{name}'.");
+                continue;
+            }
+
+            switch (type)
+            {
+                case "email" when value.ValueKind != JsonValueKind.String || !value.GetString()!.Contains('@'):
+                    errors.Add($"'{name}' phải là email hợp lệ.");
+                    break;
+                case "tel" when value.ValueKind != JsonValueKind.String || value.GetString()!.Count(char.IsDigit) < 8:
+                    errors.Add($"'{name}' phải là số điện thoại hợp lệ.");
+                    break;
+                case "number" when value.ValueKind != JsonValueKind.Number
+                    && (value.ValueKind != JsonValueKind.String
+                        || !decimal.TryParse(value.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out _)):
+                    errors.Add($"'{name}' phải là số.");
+                    break;
+                case "text" or "textarea" when value.ValueKind != JsonValueKind.String:
+                    errors.Add($"'{name}' phải là chuỗi.");
+                    break;
+            }
+        }
+
+        return errors;
+    }
+
+    /// <summary>Lấy mảng field definition từ fields_schema (array hoặc { fields: [...] }); lỗi JSON => rỗng.</summary>
+    private static IEnumerable<JsonElement> ParseFieldSchema(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return Array.Empty<JsonElement>();
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            var array = root.ValueKind == JsonValueKind.Array
+                ? root
+                : root.ValueKind == JsonValueKind.Object && root.TryGetProperty("fields", out var inner) && inner.ValueKind == JsonValueKind.Array
+                    ? inner
+                    : default;
+            if (array.ValueKind != JsonValueKind.Array) return Array.Empty<JsonElement>();
+            return array.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.Object)
+                .Select(e => e.Clone())
+                .ToList();
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<JsonElement>();
+        }
+    }
+
+    private static string? ReadString(JsonElement obj, string property) =>
+        obj.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }

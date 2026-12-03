@@ -104,7 +104,7 @@ public sealed class AutoSchemaGenerator : IAutoSchemaGenerator
                 var (apiId, kind) = ResolveGroup(field, templateKey);
                 if (!groups.TryGetValue(apiId, out var g))
                 {
-                    g = new GroupBuilder(apiId, kind, DisplayNameOf(apiId));
+                    g = new GroupBuilder(apiId, kind, DisplayNames.Of(apiId));
                     groups[apiId] = g;
                 }
 
@@ -118,7 +118,7 @@ public sealed class AutoSchemaGenerator : IAutoSchemaGenerator
         // Nếu đã có field mồ côi rơi vào 'page' thì group đã tồn tại; nếu không, tạo page rỗng.
         var hasPageTemplate = templates.Any(t => t.TemplateKey.StartsWith("page_", StringComparison.Ordinal));
         if (hasPageTemplate && !groups.ContainsKey("page"))
-            groups["page"] = new GroupBuilder("page", "single", DisplayNameOf("page"));
+            groups["page"] = new GroupBuilder("page", "single", DisplayNames.Of("page"));
 
         var contentTypes = groups.Values
             .Select(g => new GeneratedContentType(g.ApiId, g.DisplayName, g.Kind, g.BuildFields()))
@@ -246,12 +246,6 @@ public sealed class AutoSchemaGenerator : IAutoSchemaGenerator
         return "string";
     }
 
-    /// <summary>"hero_banner" -> "Hero Banner".</summary>
-    private static string DisplayNameOf(string apiId)
-    {
-        var parts = apiId.Split('_', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(' ', parts.Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
-    }
 
     private static DbString Ansi(string value, int length) =>
         new() { Value = value, IsAnsi = true, Length = length };
@@ -271,6 +265,6 @@ public sealed class AutoSchemaGenerator : IAutoSchemaGenerator
         }
 
         public IReadOnlyList<GeneratedField> BuildFields() =>
-            _fields.Select((f, i) => new GeneratedField(f.Key, f.Type, DisplayNameOf(f.Key), i + 1)).ToList();
+            _fields.Select((f, i) => new GeneratedField(f.Key, f.Type, DisplayNames.Of(f.Key), i + 1)).ToList();
     }
 }

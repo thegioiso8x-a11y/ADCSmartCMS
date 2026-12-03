@@ -6,6 +6,10 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 > Mặc định endpoint yêu cầu `Authorization: Bearer <jwt>`; chỉ các endpoint được ghi rõ `(AllowAnonymous)` mới gọi được không cần token.
 
+## 0. Cài đặt cơ sở dữ liệu
+- Cài mới: chạy `data/data_SmartCMS.sql` (đã gồm cột `route_slug` + index).
+- Nâng cấp DB cũ: chạy `data/Migration_RouteSlug.sql` (idempotent) và `data/Stored_Bo_Loc.sql` (SP bộ lọc).
+
 ---
 
 ## 1. Debug (kiểm thử nội bộ, không lưu DB)
@@ -97,7 +101,7 @@ Tất cả body/response dùng `application/json` (trừ sitemap trả `applicat
 
 | Method | Route | Mô tả | Params chính |
 |---|---|---|---|
-| GET | `/api/entries/filter` | Gọi SP `usp_cms_dynamic_filter_entries`: danh sách phân trang + facet counts | Query: `siteId` (bắt buộc), `contentTypeApiId` (bắt buộc), `locale` (mặc định `vi`), `keyword`, `filtersJson` (JSON array), `sortField` (mặc định `published_at`), `sortDir` (`ASC`/`DESC`, mặc định `DESC`), `pageIndex` (mặc định 1), `pageSize` (mặc định 10) |
+| GET | `/api/entries/filter` | Gọi SP `usp_cms_dynamic_filter_entries`: danh sách phân trang + facet counts | Query: `siteId` (bắt buộc), `contentTypeApiId` (tùy chọn), `status` (mặc định `published`; admin dùng `all`), `locale` (mặc định `vi`), `keyword`, `filtersJson` (JSON array), `sortField` (mặc định `published_at`), `sortDir` (`ASC`/`DESC`, mặc định `DESC`), `pageIndex` (mặc định 1), `pageSize` (mặc định 10) |
 
 `filtersJson` ví dụ: `[{"field":"brand","op":"in","values":["apple"]},{"field":"price","op":"range","min":100,"max":500}]`
 

@@ -11,31 +11,19 @@ import {
   EditOutlined, CopyOutlined, DeleteOutlined, ReloadOutlined, FileImageOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
+import { assetUrl } from '@/lib/assetUrl';
+import { parseJsonObject } from '@/lib/json';
+import { isImage } from '@/lib/media';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { MediaFolder, MediaAsset } from '@/lib/types';
 
 const { Title, Text } = Typography;
-
-/** Base URL backend để ghép với originalUrl (đường dẫn tương đối /uploads/...). */
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5088').replace(/\/+$/, '');
-
-/** Ghép URL đầy đủ cho file media (thêm Base URL backend nếu là đường dẫn tương đối). */
-function fullUrl(url: string): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-}
 
 /** Định dạng dung lượng file. */
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** Kiểm tra file có phải ảnh không (để hiển thị preview). */
-function isImage(mime: string): boolean {
-  return mime.startsWith('image/');
 }
 
 interface CreateFolderFormValues {
@@ -45,19 +33,6 @@ interface CreateFolderFormValues {
 interface EditAssetFormValues {
   fileName: string;
   altTextVi: string;
-}
-
-/** Parse an toàn chuỗi JSON object -> Record (dùng để đọc alt_text_locales). */
-function parseJsonObject(raw?: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 export default function MediaPage() {
@@ -247,7 +222,7 @@ export default function MediaPage() {
   /** Copy URL file vào clipboard. */
   const handleCopyUrl = async (asset: MediaAsset) => {
     try {
-      await navigator.clipboard.writeText(fullUrl(asset.originalUrl));
+      await navigator.clipboard.writeText(assetUrl(asset.originalUrl));
       message.success('Đã copy URL file');
     } catch {
       message.error('Không copy được URL');
@@ -400,11 +375,11 @@ export default function MediaPage() {
                     <div className="h-32 bg-slate-50 flex items-center justify-center overflow-hidden">
                       {isImage(asset.mimeType) ? (
                         <Image
-                          src={fullUrl(asset.thumbUrl || asset.originalUrl)}
+                          src={assetUrl(asset.thumbUrl || asset.originalUrl)}
                           alt={asset.fileName}
                           className="object-cover"
                           style={{ width: '100%', height: 128, objectFit: 'cover' }}
-                          preview={{ src: fullUrl(asset.originalUrl) }}
+                          preview={{ src: assetUrl(asset.originalUrl) }}
                         />
                       ) : (
                         <FileImageOutlined className="text-4xl text-slate-300" />
@@ -505,10 +480,10 @@ export default function MediaPage() {
             <div className="h-40 bg-slate-50 rounded-xl flex items-center justify-center overflow-hidden border border-slate-200">
               {isImage(editingAsset.mimeType) ? (
                 <Image
-                  src={fullUrl(editingAsset.thumbUrl || editingAsset.originalUrl)}
+                  src={assetUrl(editingAsset.thumbUrl || editingAsset.originalUrl)}
                   alt={editingAsset.fileName}
                   style={{ maxHeight: 160, objectFit: 'contain' }}
-                  preview={{ src: fullUrl(editingAsset.originalUrl) }}
+                  preview={{ src: assetUrl(editingAsset.originalUrl) }}
                 />
               ) : (
                 <FileImageOutlined className="text-5xl text-slate-300" />

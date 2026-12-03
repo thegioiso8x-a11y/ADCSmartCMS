@@ -18,6 +18,12 @@ public sealed class FormRepository : IFormRepository
         WHERE site_id = @SiteId AND form_code = @FormCode AND is_active = 1;
         """;
 
+    private const string SelectActiveFormByCodeSql = $"""
+        SELECT {SelectFormColumns}
+        FROM dbo.cms_forms
+        WHERE site_id = @SiteId AND form_code = @FormCode AND is_active = 1;
+        """;
+
     private const string InsertSubmissionSql = """
         INSERT INTO dbo.cms_form_submissions (site_id, form_id, submission_data, lead_status, tracking_metadata)
         OUTPUT INSERTED.id, INSERTED.form_id, INSERTED.lead_status, INSERTED.created_at
@@ -96,6 +102,15 @@ public sealed class FormRepository : IFormRepository
             }, cancellationToken: ct));
 
         return new SubmitFormResult(row.Id, row.FormId, formCode, row.LeadStatus, row.CreatedAt);
+    }
+
+    public async Task<FormDto?> GetActiveFormByCodeAsync(Guid siteId, string formCode, CancellationToken ct)
+    {
+        using var conn = _factory.CreateConnection();
+        if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
+
+        return await conn.QuerySingleOrDefaultAsync<FormDto>(new CommandDefinition(
+            SelectActiveFormByCodeSql, new { SiteId = siteId, FormCode = Ansi(formCode, 100) }, cancellationToken: ct));
     }
 
     // ---------- CRUD định nghĩa form ----------

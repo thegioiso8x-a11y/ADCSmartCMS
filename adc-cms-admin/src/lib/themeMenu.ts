@@ -33,9 +33,10 @@ function resolveLabel(item: MenuItemNode, locale = 'vi'): string {
 
 /** Xác định href của 1 mục menu (tổng quát, không hardcode content type). */
 function resolveHref(item: MenuItemNode): string {
-  // Ưu tiên customUrl đã lưu (đúng route thực tế), bất kể linkType.
+  // Backend đã resolve sẵn link theo route_slug/entry_slug thật (T20) -> ưu tiên.
+  if (item.resolvedUrl) return item.resolvedUrl;
+  // Fallback: customUrl đã lưu (đúng route thực tế).
   if (item.customUrl) return item.customUrl;
-  if (item.linkType === 'entry' && item.targetEntryId) return `/${item.targetEntryId}`;
   if (item.linkType === 'collection') return '/';
   return '#';
 }
@@ -106,8 +107,52 @@ function renderMenuTree(
     .join('');
 }
 
-/** Regex bắt thẻ <ul ... data-cms-menu="code" ...>...</ul> (không lồng <ul> cùng cấp). */
-const MENU_UL_REGEX = /<ul\b([^>]*\bdata-cms-menu=(["'])([^"']+)\2[^>]*)>([\s\S]*?)<\/ul>/gi;
+/** 1 vị trí thẻ `<ul data-cms-menu>` cùng thẻ đóng tương ứng (đã cân bằng thẻ lồng nhau). */
+interface MenuSlot {
+  code: string;
+  start: number;      // vị trí '<' của thẻ mở
+  openEnd: number;    // vị trí ngay sau '>' của thẻ mở
+  closeStart: number; // vị trí '<' của '</ul>' khớp
+}
+
+const UL_OPEN_REGEX = /<ul\b[^>]*>/gi;
+const UL_TAG_REGEX = /<\/?ul\b[^>]*>/gi;
+
+/** Tìm vị trí '</ul>' khớp, đếm cân bằng các cặp <ul>...</ul> lồng nhau. */
+function findMatchingUlClose(html: string, from: number): number {
+  UL_TAG_REGEX.lastIndex = from;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = UL_TAG_REGEX.exec(html)) !== null) {
+    if (m[0].startsWith('</')) {
+      depth--;
+      if (depth === 0) return m.index;
+    } else {
+      depth++;
+    }
+  }
+  return -1;
+}
+
+/** Quét mọi `<ul data-cms-menu="code">` + thẻ đóng khớp (bỏ qua các <ul data-cms-menu> lồng bên trong). */
+function findMenuSlots(html: string): MenuSlot[] {
+  const slots: MenuSlot[] = [];
+  UL_OPEN_REGEX.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = UL_OPEN_REGEX.exec(html)) !== null) {
+    const code = m[0].match(/\bdata-cms-menu=(["'])([^"']+)\1/i)?.[2]?.trim();
+    if (!code) continue;
+
+    const openEnd = m.index + m[0].length;
+    const closeStart = findMatchingUlClose(html, openEnd);
+    if (closeStart < 0) continue; // thẻ chưa đóng -> bỏ qua, không phá HTML gốc
+
+    slots.push({ code, start: m.index, openEnd, closeStart });
+    // Nhảy qua toàn bộ khối vừa khớp để không xử lý lại các <ul> con bên trong.
+    UL_OPEN_REGEX.lastIndex = closeStart + '</ul>'.length;
+  }
+  return slots;
+}
 
 /**
  * Inject menu đa cấp vào HTML theme cho mọi `data-cms-menu`.
@@ -118,12 +163,9 @@ const MENU_UL_REGEX = /<ul\b([^>]*\bdata-cms-menu=(["'])([^"']+)\2[^>]*)>([\s\S]
 export async function injectThemeMenus(html: string, locale = 'vi'): Promise<string> {
   if (!html) return html;
 
-  // 1) Thu thập tất cả menuCode xuất hiện trong HTML.
-  const codes = new Set<string>();
-  for (const m of html.matchAll(MENU_UL_REGEX)) {
-    const code = m[3]?.trim();
-    if (code) codes.add(code);
-  }
+  // 1) Thu thập mọi <ul data-cms-menu> (parse cân bằng thẻ, hỗ trợ <ul> lồng nhau).
+  const slots = findMenuSlots(html);
+  const codes = new Set(slots.map((s) => s.code));
   if (codes.size === 0) return html;
 
   // 2) Gọi API song song cho từng menuCode.
@@ -139,21 +181,25 @@ export async function injectThemeMenus(html: string, locale = 'vi'): Promise<str
 
   if (menuMap.size === 0) return html; // Không có menu nào có dữ liệu -> giữ nguyên theme.
 
-  // 3) Thay thế nội dung từng <ul data-cms-menu>.
-  return html.replace(MENU_UL_REGEX, (full, _attrs: string, _q: string, code: string, inner: string) => {
-    const items = menuMap.get(code.trim());
-    if (!items) return full; // API rỗng -> giữ nguyên menu mẫu của theme.
+  // 3) Thay thế nội dung từng <ul data-cms-menu> (duyệt ngược để vị trí phía trước không lệch).
+  let output = html;
+  for (let i = slots.length - 1; i >= 0; i--) {
+    const slot = slots[i];
+    const items = menuMap.get(slot.code);
+    if (!items) continue; // API rỗng -> giữ nguyên menu mẫu của theme.
+
+    const openTag = html.slice(slot.start, slot.openEnd);
+    const inner = html.slice(slot.openEnd, slot.closeStart);
 
     const linkClass = extractLinkClass(inner);
     const itemClass = extractItemClass(inner);
     const subMenuClass = extractSubMenuClass(inner);
 
     const rendered = renderMenuTree(items, linkClass, itemClass, subMenuClass, 0, locale);
-    if (!rendered) return full;
+    if (!rendered) continue; // Không có mục hiển thị -> giữ nguyên menu mẫu.
 
-    // Giữ nguyên thẻ <ul ...> mở đầu, chỉ thay phần inner.
-    const openTagMatch = full.match(/^<ul\b[^>]*>/i);
-    const openTag = openTagMatch ? openTagMatch[0] : '<ul>';
-    return `${openTag}${rendered}</ul>`;
-  });
+    output = `${output.slice(0, slot.start)}${openTag}${rendered}</ul>${output.slice(slot.closeStart + '</ul>'.length)}`;
+  }
+
+  return output;
 }

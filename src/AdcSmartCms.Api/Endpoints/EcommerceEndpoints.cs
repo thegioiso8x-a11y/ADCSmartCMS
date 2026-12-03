@@ -161,6 +161,10 @@ public static class EcommerceEndpoints
                 return Results.BadRequest(new { error = "variantId trong items là bắt buộc." });
             if (request.Items.Any(i => i.Quantity <= 0))
                 return Results.BadRequest(new { error = "quantity phải > 0." });
+            if (request.ShippingFee < 0)
+                return Results.BadRequest(new { error = "shippingFee không được âm." });
+            if (request.TaxAmount < 0)
+                return Results.BadRequest(new { error = "taxAmount không được âm." });
 
             try
             {

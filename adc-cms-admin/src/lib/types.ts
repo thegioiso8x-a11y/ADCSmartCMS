@@ -6,22 +6,23 @@ export interface ContentType {
   apiId: string;
   displayName: string;
   kind: string;
+  /** Alias SEO route (VD 'tin-tuc'); null => fallback apiId. */
+  routeSlug?: string | null;
   /** Backend hiện chưa trả về; optional để UI hiển thị an toàn. */
   isLocalized?: boolean;
 }
 
 /** GET /api/content-types/{apiId}/fields -> FieldDefinitionDto */
 export interface FieldDefinition {
-  /** Backend hiện chưa trả về id trong danh sách; optional để UI hiển thị an toàn. */
-  id?: string;
+  /** Khớp FieldDefinitionDto.Id (Guid) — backend luôn trả về. */
+  id: string;
   fieldKey: string;
   displayLabel: string;
   fieldType: string;
   isRequired: boolean;
-  /** Backend hiện chưa trả về; optional để UI hiển thị an toàn. */
-  isFilterable?: boolean;
-  isLocalized?: boolean;
-  /** Chuỗi JSON validation_rules (min/max/pattern/...) nếu backend trả về. */
+  isFilterable: boolean;
+  isLocalized: boolean;
+  /** Chuỗi JSON validation_rules: FieldDefinitionDto chưa map nên optional. */
   validationRules?: string | null;
 }
 
@@ -36,7 +37,7 @@ export interface FilteredEntry {
   seoMeta?: string | null;
   publishedAt?: string | null;
   dynamicSortValue?: number | null;
-  /** Backend SP không trả status; optional để UI hiển thị an toàn. */
+  /** Trạng thái workflow (SP trả kèm từ T09). */
   status?: string | null;
 }
 
@@ -85,6 +86,8 @@ export interface MenuItemNode {
   hierarchyPath?: string | null;
   sortOrder: number;
   isVisible: boolean;
+  /** URL đã resolve theo route_slug/entry_slug thật (backend T20). */
+  resolvedUrl?: string | null;
   children: MenuItemNode[];
 }
 
@@ -92,6 +95,27 @@ export interface MenuItemNode {
 export interface MenuTreeResponse {
   menu: Menu;
   items: MenuItemNode[];
+}
+
+/** Người dùng hệ thống (GET /api/users -> UserListItemDto). */
+export interface UserRow {
+  id: string;
+  email: string;
+  fullName: string;
+  avatarUrl?: string | null;
+  isSuperAdmin: boolean;
+  isActive: boolean;
+  lastLoginAt?: string | null;
+  createdAt?: string | null;
+}
+
+/** Role RBAC (GET /api/rbac/roles -> RoleDto). */
+export interface Role {
+  id: string;
+  siteId?: string | null;
+  roleCode: string;
+  roleName: string;
+  description?: string | null;
 }
 
 /** GET /api/media/folders -> MediaFolderDto */

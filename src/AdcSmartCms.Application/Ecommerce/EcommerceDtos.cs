@@ -267,18 +267,19 @@ public interface IEcommerceRepository
 
     /// <summary>
     /// Tạo đơn hàng trong 1 transaction ACID: tính tiền, áp mã giảm giá, trừ tồn kho
-    /// (stock_quantity giảm, reserved_quantity tăng), insert order + order_items.
+    /// (chỉ variant track_inventory=1: stock_quantity giảm, reserved_quantity tăng), insert order + order_items.
     /// Ném EcommerceException khi không đủ hàng / mã không hợp lệ / variant không tồn tại.
     /// </summary>
     Task<CreateOrderResult> CreateOrderAsync(CreateOrderRequest request, CancellationToken ct);
 
     /// <summary>
     /// Cập nhật order_status / payment_status của đơn hàng. null = giữ nguyên.
+    /// Chuyển sang 'cancelled' sẽ hoàn kho + giảm reserved (một lần).
     /// Trả null nếu đơn không tồn tại.
     /// </summary>
     Task<UpdateOrderStatusResult?> UpdateOrderStatusAsync(Guid orderId, UpdateOrderStatusRequest request, CancellationToken ct);
 
-    /// <summary>Xóa đơn hàng (cascade xóa order_items). Trả false nếu không tồn tại.</summary>
+    /// <summary>Xóa đơn hàng (cascade xóa order_items), hoàn kho nếu đơn chưa hủy. Trả false nếu không tồn tại.</summary>
     Task<bool> DeleteOrderAsync(Guid orderId, CancellationToken ct);
 
     /// <summary>Danh sách mã giảm giá của site (mới nhất trước).</summary>

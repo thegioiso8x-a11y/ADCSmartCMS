@@ -20,7 +20,16 @@ public static class MenuEndpoints
                 return Results.NotFound(new { error = $"Không tìm thấy menu '{menuCode}' cho site '{siteId}'." });
 
             var flat = await repo.GetMenuItemsAsync(menu.Id, ct);
+
+            // Resolve href thật cho link_type 'entry'/'collection' từ route_slug + entry slug (1 query, không N+1).
+            var targetIds = flat
+                .Where(i => i.TargetEntryId is not null && i.LinkType is "entry" or "collection")
+                .Select(i => i.TargetEntryId!.Value)
+                .ToList();
+            var links = await repo.GetEntryLinksAsync(siteId.Value, targetIds, ct);
+
             var tree = BuildTree(flat);
+            ResolveMenuUrls(tree, links);
             return Results.Ok(new MenuTreeResult(menu, tree));
         }).AllowAnonymous();
 
@@ -86,14 +95,28 @@ public static class MenuEndpoints
                 : Results.Json(result, statusCode: StatusCodes.Status201Created);
         }).RequireAuthorization();
 
-        // PUT /api/menus/{menuId}/items/{itemId}: cập nhật menu item (title_locales, custom_url, sort_order, target_blank).
+        // PUT /api/menus/{menuId}/items/{itemId}: cập nhật mục menu
+        // (title_locales, link_type, target_entry_id, custom_url, sort_order, target_blank, is_visible).
         app.MapPut("/api/menus/{menuId:guid}/items/{itemId:guid}", async (
             Guid menuId, Guid itemId, UpdateMenuItemRequest request, IMenuRepository repo, CancellationToken ct) =>
         {
+            // Validate như create: linkType thuộc whitelist + đúng target/customUrl đi kèm.
+            var linkType = string.IsNullOrWhiteSpace(request.LinkType) ? null : request.LinkType.Trim().ToLowerInvariant();
+            if (linkType is not null)
+            {
+                var allowed = new[] { "entry", "collection", "custom" };
+                if (!allowed.Contains(linkType))
+                    return Results.BadRequest(new { error = $"linkType không hợp lệ. Hợp lệ: {string.Join(", ", allowed)}." });
+                if (linkType is ("entry" or "collection") && request.TargetEntryId is null)
+                    return Results.BadRequest(new { error = "linkType 'entry'/'collection' yêu cầu targetEntryId." });
+                if (linkType == "custom" && string.IsNullOrWhiteSpace(request.CustomUrl))
+                    return Results.BadRequest(new { error = "linkType 'custom' yêu cầu customUrl." });
+            }
+
             bool updated;
             try
             {
-                updated = await repo.UpdateMenuItemAsync(menuId, itemId, request, ct);
+                updated = await repo.UpdateMenuItemAsync(menuId, itemId, request with { LinkType = linkType }, ct);
             }
             catch (CircularReferenceException ex)
             {
@@ -173,6 +196,39 @@ public static class MenuEndpoints
         }
 
         return roots;
+    }
+
+    /// <summary>Gán ResolvedUrl cho toàn bộ cây menu từ thông tin định tuyến của entry đích.</summary>
+    private static void ResolveMenuUrls(IEnumerable<MenuItemNode> nodes, IReadOnlyDictionary<Guid, MenuEntryLink> links)
+    {
+        foreach (var node in nodes)
+        {
+            node.ResolvedUrl = BuildResolvedUrl(node.LinkType, node.TargetEntryId, links);
+            ResolveMenuUrls(node.Children, links);
+        }
+    }
+
+    /// <summary>
+    /// entry -> /{route_slug}/{entry_slug}; collection -> /{route_slug}.
+    /// Content type 'page' là route gốc (/), nên entry 'page' -> /{entry_slug}.
+    /// </summary>
+    private static string? BuildResolvedUrl(string linkType, Guid? targetEntryId, IReadOnlyDictionary<Guid, MenuEntryLink> links)
+    {
+        if (targetEntryId is not { } id || !links.TryGetValue(id, out var link)) return null;
+        if (linkType is not ("entry" or "collection")) return null;
+
+        var routeSlug = link.RouteSlug?.Trim();
+        var entrySlug = link.EntrySlug?.Trim();
+        var apiId = link.ContentTypeApiId?.Trim();
+
+        var collectionPath = !string.IsNullOrEmpty(routeSlug)
+            ? $"/{routeSlug}"
+            : apiId == "page" ? "/" : string.IsNullOrEmpty(apiId) ? null : $"/{apiId}";
+
+        if (linkType == "collection") return collectionPath;
+        if (string.IsNullOrEmpty(entrySlug)) return null;
+        if (string.IsNullOrEmpty(collectionPath)) return $"/{entrySlug}";
+        return collectionPath == "/" ? $"/{entrySlug}" : $"{collectionPath}/{entrySlug}";
     }
 
     private static JsonElement ParseJson(string? raw)

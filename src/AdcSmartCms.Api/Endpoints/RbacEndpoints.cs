@@ -55,8 +55,9 @@ public static class RbacEndpoints
             Results.Ok(await rbac.GetRolesAsync(siteId, ct))).RequireAuthorization();
 
         // POST /api/rbac/roles: tạo role mới.
-        app.MapPost("/api/rbac/roles", async (CreateRoleRequest request, IRbacService rbac, CancellationToken ct) =>
+        app.MapPost("/api/rbac/roles", async (CreateRoleRequest request, IRbacService rbac, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             if (string.IsNullOrWhiteSpace(request.RoleCode))
                 return Results.BadRequest(new { error = "roleCode là bắt buộc." });
             if (string.IsNullOrWhiteSpace(request.RoleName))
@@ -69,8 +70,9 @@ public static class RbacEndpoints
         }).RequireAuthorization();
 
         // DELETE /api/rbac/roles/{roleId}: xóa role (cascade user_roles + permissions).
-        app.MapDelete("/api/rbac/roles/{roleId:guid}", async (Guid roleId, IRbacService rbac, CancellationToken ct) =>
+        app.MapDelete("/api/rbac/roles/{roleId:guid}", async (Guid roleId, IRbacService rbac, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             var deleted = await rbac.DeleteRoleAsync(roleId, ct);
             return deleted
                 ? Results.Ok(new { roleId, status = "deleted" })
@@ -78,8 +80,9 @@ public static class RbacEndpoints
         }).RequireAuthorization();
 
         // POST /api/rbac/users/{userId}/roles: gán role cho user (body: { roleId }).
-        app.MapPost("/api/rbac/users/{userId:guid}/roles", async (Guid userId, AssignRoleRequest request, IRbacService rbac, CancellationToken ct) =>
+        app.MapPost("/api/rbac/users/{userId:guid}/roles", async (Guid userId, AssignRoleRequest request, IRbacService rbac, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             if (request.RoleId == Guid.Empty)
                 return Results.BadRequest(new { error = "roleId là bắt buộc." });
 
@@ -90,8 +93,9 @@ public static class RbacEndpoints
         }).RequireAuthorization();
 
         // DELETE /api/rbac/users/{userId}/roles/{roleId}: thu hồi role khỏi user.
-        app.MapDelete("/api/rbac/users/{userId:guid}/roles/{roleId:guid}", async (Guid userId, Guid roleId, IRbacService rbac, CancellationToken ct) =>
+        app.MapDelete("/api/rbac/users/{userId:guid}/roles/{roleId:guid}", async (Guid userId, Guid roleId, IRbacService rbac, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             var revoked = await rbac.RevokeRoleAsync(userId, roleId, ct);
             return revoked
                 ? Results.Ok(new { userId, roleId, status = "revoked" })

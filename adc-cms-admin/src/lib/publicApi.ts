@@ -28,11 +28,4 @@ publicApi.interceptors.request.use((config) => {
   return config;
 });
 
-/** Ghép URL đầy đủ cho asset media (đường dẫn tương đối /uploads/...). */
-export function fullAssetUrl(url?: string | null): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-}
-
 export default publicApi;

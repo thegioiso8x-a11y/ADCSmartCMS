@@ -29,42 +29,13 @@ export interface ThemeTemplate {
   updatedAt: string;
 }
 
-export interface MenuItemNode {
-  id: string;
-  parentId?: string | null;
-  titleLocales: Record<string, string>;
-  linkType: string;
-  targetEntryId?: string | null;
-  customUrl?: string | null;
-  targetBlank: boolean;
-  iconClass?: string | null;
-  hierarchyPath?: string | null;
-  sortOrder: number;
-  isVisible: boolean;
-  children: MenuItemNode[];
-}
+/** Kiểu dùng chung: xem lib/types.ts (hợp nhất T36). */
+export type { MenuItemNode, MenuTreeResponse as MenuTreeResult, FilteredEntry as FilteredEntryItem } from '@/lib/types';
+export type { FilterEntriesResponse } from '@/lib/types';
 
-export interface MenuTreeResult {
-  menu: { id: string; siteId: string; menuCode: string; menuName: string; isActive: boolean };
-  items: MenuItemNode[];
-}
-
-export interface FilteredEntryItem {
-  totalRecords: number;
-  entryId: string;
-  title?: string | null;
-  slug?: string | null;
-  baseData?: string | null;
-  localizedData?: string | null;
-  seoMeta?: string | null;
-  publishedAt?: string | null;
-  dynamicSortValue?: number | null;
-}
-
-export interface FilterEntriesResponse {
-  items: FilteredEntryItem[];
-  facets: unknown[];
-}
+type FilteredEntryItem = import('@/lib/types').FilteredEntry;
+type FilterEntriesResponse = import('@/lib/types').FilterEntriesResponse;
+type MenuTreeResult = import('@/lib/types').MenuTreeResponse;
 
 export interface EntryBlock {
   id: string;
@@ -79,18 +50,23 @@ export interface EntryBlock {
 
 // ---------- Helpers ----------
 
-/** Parse an toàn chuỗi JSON object -> Record. */
-export function parseJsonObject(raw?: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
+/**
+ * Chuẩn hóa slug về ASCII gạch nối (bỏ dấu tiếng Việt, lowercase).
+ * Dùng CHUNG cho cả link sinh ra (entry.url) và lookup detail để 2 phía so sánh nhất quán.
+ */
+export function normalizeSlug(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // bỏ dấu thanh
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
+
+/** Parse an toàn chuỗi JSON object -> Record (dùng chung lib/json). */
+export { parseJsonObject } from '@/lib/json';
 
 /** Header chống cache cho mọi request public (tránh Next.js/axios trả dữ liệu cũ khi đổi URL). */
 const NO_CACHE_HEADERS = { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' } as const;
@@ -108,21 +84,6 @@ export async function getActiveTheme(siteId: string = PUBLIC_SITE_ID): Promise<T
     return themes.find((t) => t.isActive === true) ?? themes[0];
   } catch {
     return null;
-  }
-}
-
-/** Lấy danh sách templateKey của theme đang kích hoạt (dùng cho auto-matching route). */
-export async function getAvailableTemplates(siteId: string = PUBLIC_SITE_ID): Promise<string[]> {
-  const activeTheme = await getActiveTheme(siteId);
-  if (!activeTheme) return [];
-  try {
-    const res = await publicApi.get<ThemeTemplate[]>(`/api/themes/${activeTheme.id}/templates`, {
-      headers: NO_CACHE_HEADERS,
-    });
-    const list = Array.isArray(res.data) ? res.data : [];
-    return list.map((t) => t.templateKey);
-  } catch {
-    return [];
   }
 }
 
@@ -147,14 +108,10 @@ export async function loadActiveTheme(): Promise<{
   }
 }
 
-/** Một content type (khớp DTO backend GET /api/content-types). */
-export interface ContentTypeItem {
-  id: string;
-  apiId: string;
-  displayName: string;
-  kind: string;
-  routeSlug?: string | null;
-}
+/** Một content type (khớp DTO backend GET /api/content-types) — hợp nhất vào lib/types.ts. */
+export type { ContentType as ContentTypeItem } from '@/lib/types';
+
+type ContentTypeItem = import('@/lib/types').ContentType;
 
 /**
  * Lấy map route_slug (alias SEO) -> api_id từ danh sách content type của site.
@@ -215,36 +172,6 @@ export async function loadEntries(
   }
 }
 
-/** Lấy chi tiết 1 entry theo id + locale. */
-export async function loadEntryDetail(entryId: string, locale = 'vi'): Promise<FilteredEntryItem | null> {
-  try {
-    const res = await publicApi.get<{
-      id: string;
-      title?: string | null;
-      slug?: string | null;
-      baseData?: string | null;
-      localizedData?: string | null;
-      status?: string | null;
-    }>(`/api/entries/${entryId}`, { params: { locale }, headers: NO_CACHE_HEADERS });
-
-    const d = res.data;
-    if (!d?.id) return null;
-    return {
-      totalRecords: 1,
-      entryId: d.id,
-      title: d.title ?? null,
-      slug: d.slug ?? null,
-      baseData: d.baseData ?? null,
-      localizedData: d.localizedData ?? null,
-      seoMeta: null,
-      publishedAt: null,
-      dynamicSortValue: null,
-    };
-  } catch {
-    return null;
-  }
-}
-
 /** Lấy danh sách block của 1 entry theo locale. */
 export async function loadEntryBlocks(entryId: string, locale = 'vi'): Promise<EntryBlock[]> {
   try {
@@ -258,11 +185,47 @@ export async function loadEntryBlocks(entryId: string, locale = 'vi'): Promise<E
   }
 }
 
-/** Tìm entry theo slug trong 1 content type (dùng cho route detail). */
+/**
+ * Tìm entry published theo slug trong 1 content type (dùng cho route detail).
+ * Gọi endpoint by-slug (không phụ thuộc phân trang 100 bản ghi của /filter);
+ * slug được chuẩn hóa giống phía sinh link nên slug DB có dấu vẫn mở được.
+ */
 export async function findEntryBySlug(
   contentTypeApiId: string,
   slug: string
 ): Promise<FilteredEntryItem | null> {
-  const { items } = await loadEntries(contentTypeApiId, 1, 100);
-  return items.find((e) => e.slug === slug) ?? null;
+  const normalized = normalizeSlug(slug);
+  if (!normalized) return null;
+
+  try {
+    const res = await publicApi.get<{
+      entryId: string;
+      title?: string | null;
+      slug?: string | null;
+      baseData?: string | null;
+      localizedData?: string | null;
+      seoMeta?: string | null;
+      publishedAt?: string | null;
+      status?: string | null;
+    }>('/api/entries/by-slug', {
+      params: { siteId: PUBLIC_SITE_ID, contentTypeApiId, slug: normalized, locale: 'vi' },
+      headers: NO_CACHE_HEADERS,
+    });
+
+    const d = res.data;
+    if (!d?.entryId) return null;
+    return {
+      totalRecords: 1,
+      entryId: d.entryId,
+      title: d.title ?? null,
+      slug: d.slug ?? null,
+      baseData: d.baseData ?? null,
+      localizedData: d.localizedData ?? null,
+      seoMeta: d.seoMeta ?? null,
+      publishedAt: d.publishedAt ?? null,
+      dynamicSortValue: null,
+    };
+  } catch {
+    return null;
+  }
 }

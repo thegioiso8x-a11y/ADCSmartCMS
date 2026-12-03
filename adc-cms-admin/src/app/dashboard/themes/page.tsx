@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import TemplateViewer from './components/TemplateViewer';
 import {
   Steps, Card, Upload, Button, Space, Typography, Alert, Form, Input, Tag, Result, App, Divider,
   List, Empty, Spin, Tabs, Table, ColorPicker, Select, Row, Col, Popconfirm,
@@ -14,175 +13,21 @@ import {
   BgColorsOutlined, SaveOutlined, EditOutlined, DeleteOutlined, CheckOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
+import { getApiErrorMessage as getErrorMessage } from '@/lib/apiError';
 import { useAuthStore } from '@/store/useAuthStore';
+import type {
+  ThemeLintReport,
+  ThemeImportResponse,
+  GenerateSchemaResponse,
+  ImportFormValues,
+  ThemeListItem,
+  ThemeVariablesFormValues,
+} from './types';
+import { FONT_FAMILY_OPTIONS } from './types';
+import { toLintReport, parseVariables, toThemeArray } from './helpers';
 
 const { Title, Text, Paragraph } = Typography;
 const { Dragger } = Upload;
-
-// ============================================================================
-// Types (khớp DTO backend .NET)
-// ============================================================================
-
-/** POST /api/debug/lint-theme -> ThemeLintReport */
-interface ThemeLintIssue {
-  code: string;
-  severity: 'Warning' | 'Error';
-  file?: string | null;
-  line?: number | null;
-  message: string;
-}
-
-interface ThemeLintStats {
-  totalFiles: number;
-  htmlFiles: number;
-  cssFiles: number;
-  jsFiles: number;
-  otherFiles: number;
-}
-
-interface ThemeLintReport {
-  isValid: boolean;
-  errorCount: number;
-  warningCount: number;
-  stats: ThemeLintStats;
-  issues: ThemeLintIssue[];
-  rootFolder?: string;
-}
-
-/** POST /api/debug/import-theme -> 201 Created */
-interface ThemeImportResponse {
-  status: string;
-  themeId: string;
-  templateId: string;
-  themeCode: string;
-  templateKey: string;
-  templateType: string;
-  rootFolder?: string;
-  warningCount: number;
-  warnings: ThemeLintIssue[];
-  parsed: unknown;
-}
-
-/** POST /api/debug/generate-schema/{themeId} */
-interface GenerateSchemaResponse {
-  status: string;
-  themeId: string;
-  templatesRead: number;
-  contentTypes: unknown[];
-  warnings: string[];
-  persisted: unknown;
-}
-
-interface ImportFormValues {
-  themeCode: string;
-  themeName: string;
-  version: string;
-  assetsBaseUrl: string;
-}
-
-/** GET /api/themes -> ThemeListItemDto */
-interface ThemeListItem {
-  id: string;
-  themeCode: string;
-  themeName: string;
-  version: string;
-  assetsBaseUrl: string;
-  thumbnailUrl?: string | null;
-  themeVariables: string;
-  createdAt: string;
-  isActive: boolean;
-}
-
-interface ThemeVariablesFormValues {
-  primary_color: string;
-  font_family: string;
-}
-
-const FONT_FAMILY_OPTIONS = [
-  { label: 'Inter', value: 'Inter' },
-  { label: 'Roboto', value: 'Roboto' },
-  { label: 'Open Sans', value: 'Open Sans' },
-  { label: 'Be Vietnam Pro', value: 'Be Vietnam Pro' },
-  { label: 'Montserrat', value: 'Montserrat' },
-  { label: 'Poppins', value: 'Poppins' },
-  { label: 'system-ui', value: 'system-ui' },
-];
-
-// ============================================================================
-// Helpers (type guard — không dùng any)
-// ============================================================================
-
-/** Chuẩn hóa response lint về ThemeLintReport an toàn. */
-function toLintReport(data: unknown): ThemeLintReport | null {
-  if (!data || typeof data !== 'object') return null;
-  const obj = data as Record<string, unknown>;
-
-  const issuesRaw = obj.issues;
-  const issues: ThemeLintIssue[] = Array.isArray(issuesRaw)
-    ? issuesRaw
-        .filter((i): i is Record<string, unknown> => Boolean(i) && typeof i === 'object')
-        .map((i) => ({
-          code: typeof i.code === 'string' ? i.code : '',
-          severity: i.severity === 'Error' ? 'Error' : 'Warning',
-          file: typeof i.file === 'string' ? i.file : null,
-          line: typeof i.line === 'number' ? i.line : null,
-          message: typeof i.message === 'string' ? i.message : '',
-        }))
-    : [];
-
-  const statsRaw = obj.stats;
-  const stats: ThemeLintStats =
-    statsRaw && typeof statsRaw === 'object'
-      ? {
-          totalFiles: Number((statsRaw as Record<string, unknown>).totalFiles ?? 0),
-          htmlFiles: Number((statsRaw as Record<string, unknown>).htmlFiles ?? 0),
-          cssFiles: Number((statsRaw as Record<string, unknown>).cssFiles ?? 0),
-          jsFiles: Number((statsRaw as Record<string, unknown>).jsFiles ?? 0),
-          otherFiles: Number((statsRaw as Record<string, unknown>).otherFiles ?? 0),
-        }
-      : { totalFiles: 0, htmlFiles: 0, cssFiles: 0, jsFiles: 0, otherFiles: 0 };
-
-  return {
-    isValid: obj.isValid === true,
-    errorCount: Number(obj.errorCount ?? 0),
-    warningCount: Number(obj.warningCount ?? 0),
-    stats,
-    issues,
-    rootFolder: typeof obj.rootFolder === 'string' ? obj.rootFolder : '',
-  };
-}
-
-/** Lấy thông báo lỗi từ axios error an toàn. */
-function getErrorMessage(err: unknown, fallback: string): string {
-  const e = err as { response?: { data?: { error?: string } } };
-  return e?.response?.data?.error || fallback;
-}
-
-/** Parse an toàn chuỗi JSON object -> Record. */
-function parseVariables(raw?: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-/** Chuẩn hóa response danh sách theme về ThemeListItem[] an toàn. */
-function toThemeArray(data: unknown): ThemeListItem[] {
-  if (Array.isArray(data)) return data as ThemeListItem[];
-  if (data && typeof data === 'object') {
-    const obj = data as Record<string, unknown>;
-    for (const key of ['items', 'themes', 'data', 'result']) {
-      const v = obj[key];
-      if (Array.isArray(v)) return v as ThemeListItem[];
-    }
-  }
-  return [];
-}
 
 // ============================================================================
 // Component
@@ -401,11 +246,17 @@ export default function ThemesPage() {
       message.error('Chưa có themeId. Vui lòng import theme trước.');
       return;
     }
+    if (!siteId) {
+      message.error('Chưa xác định site hiện tại. Vui lòng chọn site trước khi sinh schema.');
+      return;
+    }
 
     setGenerating(true);
     try {
       const res = await api.post<GenerateSchemaResponse>(
-        `/api/debug/generate-schema/${importResult.themeId}`
+        `/api/debug/generate-schema/${importResult.themeId}`,
+        {},
+        { params: { siteId } }
       );
       setSchemaResult(res.data);
       message.success(

@@ -117,7 +117,7 @@ public sealed class CollectionEntrySeeder : ICollectionEntrySeeder
             fields.TryGetValue("title", out var title);
             fields.TryGetValue("slug", out var slug);
             var baseData = BuildBaseData(fields);
-            var resolvedTitle = string.IsNullOrWhiteSpace(title) ? DisplayNameOf(collectionApiId) : title;
+            var resolvedTitle = string.IsNullOrWhiteSpace(title) ? DisplayNames.Of(collectionApiId) : title;
             var resolvedSlug = string.IsNullOrWhiteSpace(slug) ? Slugify(resolvedTitle) : Slugify(slug);
 
             using var tx = conn.BeginTransaction();
@@ -192,13 +192,6 @@ public sealed class CollectionEntrySeeder : ICollectionEntrySeeder
         }
         var result = sb.ToString().Trim('-');
         return result.Length == 0 ? "entry" : result;
-    }
-
-    /// <summary>"news" -> "News".</summary>
-    private static string DisplayNameOf(string apiId)
-    {
-        var parts = apiId.Split('_', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(' ', parts.Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
     }
 
     private static DbString Ansi(string value, int length) =>

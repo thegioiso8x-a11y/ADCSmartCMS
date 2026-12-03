@@ -107,6 +107,11 @@ public static class ContentEndpoints
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2601 or 2627)
+            {
+                // IX_entry_locales_site_slug: slug trùng trong cùng site + locale.
+                return Results.Conflict(new { error = $"Slug '{request.Slug}' đã tồn tại trong site này." });
+            }
 
             return result is null
                 ? Results.NotFound(new { error = $"Không tìm thấy content type api_id '{request.ContentTypeApiId}'." })
@@ -124,10 +129,40 @@ public static class ContentEndpoints
                 : Results.Ok(entry);
         }).RequireAuthorization();
 
+        // GET /api/entries/by-slug?siteId=&contentTypeApiId=&slug=&locale=: entry published theo slug.
+        // Public detail dùng endpoint này thay vì quét tối đa 100 bản ghi từ /api/entries/filter.
+        app.MapGet("/api/entries/by-slug", async (
+            Guid? siteId,
+            string? contentTypeApiId,
+            string? slug,
+            string? locale,
+            IContentRepository repo,
+            CancellationToken ct) =>
+        {
+            if (siteId is null || siteId == Guid.Empty)
+                return Results.BadRequest(new { error = "siteId là bắt buộc." });
+            if (string.IsNullOrWhiteSpace(contentTypeApiId))
+                return Results.BadRequest(new { error = "contentTypeApiId là bắt buộc." });
+            if (string.IsNullOrWhiteSpace(slug))
+                return Results.BadRequest(new { error = "slug là bắt buộc." });
+
+            var entry = await repo.GetPublishedEntryBySlugAsync(
+                siteId.Value,
+                contentTypeApiId.Trim(),
+                slug.Trim(),
+                string.IsNullOrWhiteSpace(locale) ? "vi" : locale.Trim(),
+                ct);
+
+            return entry is null
+                ? Results.NotFound(new { error = $"Không tìm thấy entry published với slug '{slug}'." })
+                : Results.Ok(entry);
+        }).AllowAnonymous();
+
         // GET /api/entries/filter: gọi SP usp_cms_dynamic_filter_entries (bộ lọc đa chiều + facet counts).
         app.MapGet("/api/entries/filter", async (
             Guid? siteId,
             string? contentTypeApiId,
+            string? status,
             string? locale,
             string? keyword,
             string? filtersJson,
@@ -135,23 +170,50 @@ public static class ContentEndpoints
             string? sortDir,
             int? pageIndex,
             int? pageSize,
+            HttpContext http,
             IContentRepository repo,
             CancellationToken ct) =>
         {
             if (siteId is null || siteId == Guid.Empty)
                 return Results.BadRequest(new { error = "siteId là bắt buộc." });
 
+            // status: bỏ trống => chỉ published (public); 'all' => mọi trạng thái (admin); hoặc 1 trạng thái cụ thể.
+            var allowedStatuses = new[] { "all", "draft", "in_review", "approved", "scheduled", "published", "archived" };
+            var isAuthenticated = http.User.Identity?.IsAuthenticated == true;
+            var normalizedStatus = !isAuthenticated
+                ? "published"
+                : string.IsNullOrWhiteSpace(status) ? null : status.Trim().ToLowerInvariant();
+            if (normalizedStatus is not null && !allowedStatuses.Contains(normalizedStatus))
+                return Results.BadRequest(new { error = $"status không hợp lệ. Hợp lệ: {string.Join(", ", allowedStatuses)}." });
+
+            // Giới hạn payload bộ lọc để request lớn không làm chậm/treo stored procedure.
+            const int maxFiltersJsonLength = 8000;
+            if (filtersJson is { Length: > maxFiltersJsonLength })
+                return Results.BadRequest(new { error = $"filtersJson vượt quá {maxFiltersJsonLength} ký tự." });
+
+            // sortField: chỉ nhận định danh an toàn (published_at/title hoặc field_key số).
+            var normalizedSortField = string.IsNullOrWhiteSpace(sortField) ? "published_at" : sortField.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(normalizedSortField, "^[A-Za-z][A-Za-z0-9_]{0,99}$"))
+                return Results.BadRequest(new { error = "sortField không hợp lệ (chỉ cho phép chữ, số, dấu _)." });
+
+            // sortDir: chỉ ASC/DESC.
+            var normalizedSortDir = string.IsNullOrWhiteSpace(sortDir) ? "DESC" : sortDir.Trim().ToUpperInvariant();
+            if (normalizedSortDir is not ("ASC" or "DESC"))
+                return Results.BadRequest(new { error = "sortDir chỉ nhận giá trị ASC hoặc DESC." });
+
             // contentTypeApiId là tùy chọn: null => lấy toàn bộ entry của site (mọi content type).
             var query = new FilterEntriesQuery(
                 SiteId: siteId.Value,
                 ContentTypeApiId: string.IsNullOrWhiteSpace(contentTypeApiId) ? null : contentTypeApiId.Trim(),
+                Status: normalizedStatus,
                 Locale: string.IsNullOrWhiteSpace(locale) ? "vi" : locale.Trim(),
                 Keyword: string.IsNullOrWhiteSpace(keyword) ? null : keyword.Trim(),
                 FiltersJson: string.IsNullOrWhiteSpace(filtersJson) ? null : filtersJson,
-                SortField: string.IsNullOrWhiteSpace(sortField) ? "published_at" : sortField.Trim(),
-                SortDir: string.IsNullOrWhiteSpace(sortDir) ? "DESC" : sortDir.Trim().ToUpperInvariant(),
+                SortField: normalizedSortField,
+                SortDir: normalizedSortDir,
                 PageIndex: pageIndex is null or < 1 ? 1 : pageIndex.Value,
-                PageSize: pageSize is null or < 1 ? 10 : pageSize.Value);
+                // Chặn pageSize quá lớn (tối đa 100) để tránh truy vấn nặng.
+                PageSize: pageSize is null or < 1 ? 10 : Math.Min(pageSize.Value, 100));
 
             var result = await repo.FilterEntriesAsync(query, ct);
             return Results.Ok(new { items = result.Items, facets = result.Facets });
@@ -178,14 +240,23 @@ public static class ContentEndpoints
             var localizedData = NormalizeJsonObject(request.LocalizedData);
             var locale = string.IsNullOrWhiteSpace(request.Locale) ? "vi" : request.Locale.Trim();
 
-            var updated = await repo.UpdateEntryAsync(
-                entryId,
-                request.Title ?? string.Empty,
-                request.Slug ?? string.Empty,
-                baseData,
-                localizedData,
-                locale,
-                ct);
+            bool updated;
+            try
+            {
+                updated = await repo.UpdateEntryAsync(
+                    entryId,
+                    request.Title ?? string.Empty,
+                    request.Slug ?? string.Empty,
+                    baseData,
+                    localizedData,
+                    locale,
+                    ct);
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2601 or 2627)
+            {
+                // IX_entry_locales_site_slug: slug trùng trong cùng site + locale.
+                return Results.Conflict(new { error = $"Slug '{request.Slug}' đã tồn tại trong site này." });
+            }
 
             return updated
                 ? Results.Ok(new { entryId, status = "updated", locale })
@@ -261,6 +332,32 @@ public static class ContentEndpoints
             return deleted
                 ? Results.Ok(new { blockId, status = "deleted" })
                 : Results.NotFound(new { error = $"Không tìm thấy block '{blockId}'." });
+        }).RequireAuthorization();
+
+        // PUT /api/entries/{entryId}/blocks/batch: lưu toàn bộ Page Builder trong 1 transaction.
+        // Gửi danh sách khối cuối cùng; backend tự tạo/cập nhật/xóa + map component type theo zone_key.
+        app.MapPut("/api/entries/{entryId:guid}/blocks/batch", async (
+            Guid entryId,
+            SaveBlocksBatchRequest request,
+            IContentRepository repo,
+            CancellationToken ct) =>
+        {
+            SaveBlocksBatchResult? result;
+            if (request.Blocks is null)
+                return Results.BadRequest(new { error = "blocks là bắt buộc." });
+
+            try
+            {
+                result = await repo.SaveBlocksBatchAsync(entryId, request, ct);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+
+            return result is null
+                ? Results.NotFound(new { error = $"Không tìm thấy entry '{entryId}'." })
+                : Results.Ok(result);
         }).RequireAuthorization();
 
         return app;

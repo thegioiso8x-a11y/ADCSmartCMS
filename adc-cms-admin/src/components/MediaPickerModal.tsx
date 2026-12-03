@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, Image, Empty, message, Input, Space, Tag } from 'antd';
 import { SearchOutlined, FileImageOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
+import { assetUrl } from '@/lib/assetUrl';
+import { isImage, isVideo } from '@/lib/media';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { MediaAsset } from '@/lib/types';
 
@@ -19,26 +21,6 @@ export interface MediaPickerModalProps {
   onCancel: () => void;
   onSelect: (url: string) => void;
   mediaType?: 'image' | 'video' | 'all';
-}
-
-/** Base URL backend để ghép với originalUrl (đường dẫn tương đối /uploads/...). */
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5088').replace(/\/+$/, '');
-
-/** Ghép URL đầy đủ cho file media. */
-function fullUrl(url: string): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-}
-
-/** Kiểm tra file có phải ảnh. */
-function isImage(mime: string): boolean {
-  return mime.startsWith('image/');
-}
-
-/** Kiểm tra file có phải video. */
-function isVideo(mime: string): boolean {
-  return mime.startsWith('video/');
 }
 
 export default function MediaPickerModal({
@@ -133,7 +115,7 @@ export default function MediaPickerModal({
               <div className="h-24 bg-slate-50 flex items-center justify-center overflow-hidden">
                 {isImage(asset.mimeType) ? (
                   <Image
-                    src={fullUrl(asset.thumbUrl || asset.originalUrl)}
+                    src={assetUrl(asset.thumbUrl || asset.originalUrl)}
                     alt={asset.fileName}
                     preview={false}
                     style={{ width: '100%', height: 96, objectFit: 'cover' }}

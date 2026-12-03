@@ -13,14 +13,9 @@ import { useAuthStore } from '@/store/useAuthStore';
 // Types (khớp DTO backend .NET)
 // ============================================================================
 
-/** GET /api/rbac/roles -> RoleDto */
-export interface Role {
-  id: string;
-  siteId?: string | null;
-  roleCode: string;
-  roleName: string;
-  description?: string | null;
-}
+/** GET /api/rbac/roles -> RoleDto (hợp nhất vào lib/types.ts). */
+import type { Role } from '@/lib/types';
+export type { Role } from '@/lib/types';
 
 interface CreateRoleFormValues {
   roleCode: string;

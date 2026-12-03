@@ -9,8 +9,8 @@ namespace AdcSmartCms.Infrastructure.Data;
 /// <summary>
 /// Milestone 6: Dapper repository cho Pluggable E-Commerce.
 ///  cms_ecommerce_variants / cms_ecommerce_promotions / cms_ecommerce_orders / cms_ecommerce_order_items
-/// Tạo đơn hàng dùng transaction ACID: trừ tồn kho (stock_quantity--, reserved_quantity++) có điều kiện
-/// (WHERE stock_quantity >= @Qty) để chống oversell khi nhiều request đồng thời.
+/// Tạo đơn hàng dùng transaction ACID: trừ tồn kho (stock_quantity--, reserved_quantity++) cho variant
+/// track_inventory=1 với điều kiện stock_quantity >= @Qty để chống oversell; hủy/xóa đơn hoàn kho + giảm reserved.
 /// </summary>
 public sealed class EcommerceRepository : IEcommerceRepository
 {
@@ -108,11 +108,58 @@ public sealed class EcommerceRepository : IEcommerceRepository
         WHERE id = @VariantId AND site_id = @SiteId;
         """;
 
+    // Chỉ chạy cho variant track_inventory = 1 (xem CreateOrderAsync bước 4).
     private const string DecreaseStockSql = """
         UPDATE dbo.cms_ecommerce_variants
         SET stock_quantity = stock_quantity - @Qty,
             reserved_quantity = reserved_quantity + @Qty
-        WHERE id = @VariantId AND stock_quantity >= @Qty;
+        WHERE id = @VariantId AND track_inventory = 1 AND stock_quantity >= @Qty;
+        """;
+
+    // Hoàn kho + giảm reserved khi đơn bị hủy/xóa; bỏ qua variant không theo dõi tồn kho.
+    private const string RestoreStockForOrderSql = """
+        UPDATE v
+        SET v.stock_quantity = v.stock_quantity + x.qty,
+            v.reserved_quantity = CASE WHEN v.reserved_quantity >= x.qty THEN v.reserved_quantity - x.qty ELSE 0 END
+        FROM dbo.cms_ecommerce_variants v
+        INNER JOIN (
+            SELECT variant_id, SUM(quantity) AS qty
+            FROM dbo.cms_ecommerce_order_items
+            WHERE order_id = @OrderId
+            GROUP BY variant_id
+        ) x ON x.variant_id = v.id
+        WHERE v.track_inventory = 1;
+        """;
+
+    private const string CountTrackedOrderVariantsSql = """
+        SELECT COUNT(1)
+        FROM (
+            SELECT oi.variant_id
+            FROM dbo.cms_ecommerce_order_items oi
+            INNER JOIN dbo.cms_ecommerce_variants v ON v.id = oi.variant_id
+            WHERE oi.order_id = @OrderId AND v.track_inventory = 1
+            GROUP BY oi.variant_id
+        ) tracked;
+        """;
+
+    private const string ReserveStockForOrderSql = """
+        UPDATE v
+        SET v.stock_quantity = v.stock_quantity - x.qty,
+            v.reserved_quantity = v.reserved_quantity + x.qty
+        FROM dbo.cms_ecommerce_variants v
+        INNER JOIN (
+            SELECT variant_id, SUM(quantity) AS qty
+            FROM dbo.cms_ecommerce_order_items
+            WHERE order_id = @OrderId
+            GROUP BY variant_id
+        ) x ON x.variant_id = v.id
+        WHERE v.track_inventory = 1 AND v.stock_quantity >= x.qty;
+        """;
+
+    private const string SelectOrderStatusForUpdateSql = """
+        SELECT order_status
+        FROM dbo.cms_ecommerce_orders WITH (UPDLOCK, ROWLOCK)
+        WHERE id = @OrderId;
         """;
 
     private const string SelectEntryTitleSql = """
@@ -362,6 +409,8 @@ public sealed class EcommerceRepository : IEcommerceRepository
             throw new EcommerceException("Đơn hàng phải có ít nhất 1 sản phẩm.");
         if (request.Items.Any(i => i.Quantity <= 0))
             throw new EcommerceException("quantity phải > 0.");
+        if (request.ShippingFee < 0 || request.TaxAmount < 0)
+            throw new EcommerceException("shippingFee/taxAmount không được âm.");
 
         using var conn = _factory.CreateConnection();
         if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
@@ -370,7 +419,7 @@ public sealed class EcommerceRepository : IEcommerceRepository
         try
         {
             // 1) Khóa & đọc từng variant, kiểm tra tồn kho.
-            var lines = new List<(Guid VariantId, Guid EntryId, string SkuCode, string Title, string? VariantLabel, string? Thumb, int Qty, decimal UnitPrice)>();
+            var lines = new List<(Guid VariantId, Guid EntryId, string SkuCode, string Title, string? VariantLabel, string? Thumb, int Qty, decimal UnitPrice, bool TrackInventory)>();
             foreach (var item in request.Items)
             {
                 var v = await conn.QuerySingleOrDefaultAsync<VariantRow>(new CommandDefinition(
@@ -387,7 +436,7 @@ public sealed class EcommerceRepository : IEcommerceRepository
                     SelectEntryTitleSql, new { v.EntryId }, tx, cancellationToken: ct)) ?? v.SkuCode;
 
                 var unitPrice = v.SalePrice > 0 ? v.SalePrice : v.Price;
-                lines.Add((v.Id, v.EntryId, v.SkuCode, title, v.VariantOptions, null, item.Quantity, unitPrice));
+                lines.Add((v.Id, v.EntryId, v.SkuCode, title, v.VariantOptions, null, item.Quantity, unitPrice, v.TrackInventory));
             }
 
             // 2) Tính tiền.
@@ -395,6 +444,7 @@ public sealed class EcommerceRepository : IEcommerceRepository
 
             // 3) Áp mã giảm giá (nếu có).
             decimal discount = 0;
+            var shippingFee = request.ShippingFee;
             string? appliedCoupon = null;
             if (!string.IsNullOrWhiteSpace(request.CouponCode))
             {
@@ -406,15 +456,20 @@ public sealed class EcommerceRepository : IEcommerceRepository
                     throw new EcommerceException($"Mã giảm giá không hợp lệ: {check.Reason}");
 
                 discount = check.DiscountAmount;
-                appliedCoupon = promo!.CouponCode;
+                // Mã free_shipping: miễn phí vận chuyển (discount = 0, ship = 0).
+                if (string.Equals(promo!.DiscountType, "free_shipping", StringComparison.OrdinalIgnoreCase))
+                    shippingFee = 0;
+                appliedCoupon = promo.CouponCode;
             }
 
-            var total = subtotal - discount + request.ShippingFee + request.TaxAmount;
+            var total = subtotal - discount + shippingFee + request.TaxAmount;
             if (total < 0) total = 0;
 
-            // 4) Trừ tồn kho có điều kiện (chống oversell).
+            // 4) Trừ tồn kho có điều kiện (chống oversell). Variant track_inventory=0 không giữ kho.
             foreach (var l in lines)
             {
+                if (!l.TrackInventory) continue;
+
                 var affected = await conn.ExecuteAsync(new CommandDefinition(
                     DecreaseStockSql, new { VariantId = l.VariantId, Qty = l.Qty }, tx, cancellationToken: ct));
                 if (affected == 0)
@@ -434,7 +489,7 @@ public sealed class EcommerceRepository : IEcommerceRepository
                 ShippingInfo = ToJsonObject(request.ShippingInfo),
                 SubtotalAmount = subtotal,
                 DiscountAmount = discount,
-                request.ShippingFee,
+                ShippingFee = shippingFee,
                 request.TaxAmount,
                 TotalAmount = total,
                 CouponCode = appliedCoupon,          // string? -> Dapper tự truyền DBNull khi null
@@ -468,7 +523,7 @@ public sealed class EcommerceRepository : IEcommerceRepository
             tx.Commit();
 
             return new CreateOrderResult(orderId, orderCode, "pending", "unpaid",
-                subtotal, discount, request.ShippingFee, request.TaxAmount, total, appliedCoupon, itemResults);
+                subtotal, discount, shippingFee, request.TaxAmount, total, appliedCoupon, itemResults);
         }
         catch
         {
@@ -482,17 +537,62 @@ public sealed class EcommerceRepository : IEcommerceRepository
         using var conn = _factory.CreateConnection();
         if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
 
-        // Anonymous object: Dapper tự map null -> DBNull.Value (COALESCE giữ nguyên giá trị cũ khi NULL).
-        var row = await conn.QuerySingleOrDefaultAsync<(Guid Id, string OrderStatus, string PaymentStatus)>(
-            new CommandDefinition(UpdateOrderStatusSql, new
-            {
-                OrderId = orderId,
-                OrderStatus = request.OrderStatus,     // string? -> DBNull khi null
-                PaymentStatus = request.PaymentStatus  // string? -> DBNull khi null
-            }, cancellationToken: ct));
+        var newStatus = string.IsNullOrWhiteSpace(request.OrderStatus) ? null : request.OrderStatus.Trim().ToLowerInvariant();
+        var newPaymentStatus = string.IsNullOrWhiteSpace(request.PaymentStatus) ? null : request.PaymentStatus.Trim().ToLowerInvariant();
 
-        if (row.Id == Guid.Empty) return null;
-        return new UpdateOrderStatusResult(row.Id, row.OrderStatus, row.PaymentStatus);
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            var currentStatus = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                SelectOrderStatusForUpdateSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+            if (currentStatus is null)
+            {
+                tx.Rollback();
+                return null;
+            }
+
+            var wasStockReleased = IsStockReleasedStatus(currentStatus);
+            var releasesStock = newStatus is "cancelled" or "returned";
+            var reopensOrder = wasStockReleased && IsActiveOrderStatus(newStatus);
+
+            if (reopensOrder)
+            {
+                var expectedVariants = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                    CountTrackedOrderVariantsSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+                var reservedVariants = await conn.ExecuteAsync(new CommandDefinition(
+                    ReserveStockForOrderSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+                if (reservedVariants != expectedVariants)
+                    throw new EcommerceException("Không đủ tồn kho để mở lại đơn hàng.", 409);
+            }
+
+            // Hủy/hoàn đơn: giải phóng kho một lần cho mỗi lần chuyển khỏi trạng thái hoạt động.
+            if (releasesStock && !wasStockReleased)
+                await conn.ExecuteAsync(new CommandDefinition(
+                    RestoreStockForOrderSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+
+            // Anonymous object: Dapper tự map null -> DBNull.Value (COALESCE giữ nguyên giá trị cũ khi NULL).
+            var row = await conn.QuerySingleOrDefaultAsync<(Guid Id, string OrderStatus, string PaymentStatus)>(
+                new CommandDefinition(UpdateOrderStatusSql, new
+                {
+                    OrderId = orderId,
+                    OrderStatus = newStatus,     // string? -> DBNull khi null
+                    PaymentStatus = newPaymentStatus
+                }, tx, cancellationToken: ct));
+
+            if (row.Id == Guid.Empty)
+            {
+                tx.Rollback();
+                return null;
+            }
+
+            tx.Commit();
+            return new UpdateOrderStatusResult(row.Id, row.OrderStatus, row.PaymentStatus);
+        }
+        catch
+        {
+            // using tx => rollback khi Dispose.
+            throw;
+        }
     }
 
     public async Task<bool> DeleteOrderAsync(Guid orderId, CancellationToken ct)
@@ -500,10 +600,34 @@ public sealed class EcommerceRepository : IEcommerceRepository
         using var conn = _factory.CreateConnection();
         if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
 
-        // cms_ecommerce_order_items có FK ON DELETE CASCADE tới cms_ecommerce_orders.
-        var affected = await conn.ExecuteAsync(new CommandDefinition(
-            DeleteOrderSql, new { OrderId = orderId }, cancellationToken: ct));
-        return affected > 0;
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            var currentStatus = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                SelectOrderStatusForUpdateSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+            if (currentStatus is null)
+            {
+                tx.Rollback();
+                return false;
+            }
+
+            // Đơn chưa hủy/hoàn thì hoàn kho trước khi xóa.
+            if (!IsStockReleasedStatus(currentStatus))
+                await conn.ExecuteAsync(new CommandDefinition(
+                    RestoreStockForOrderSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+
+            // cms_ecommerce_order_items có FK ON DELETE CASCADE tới cms_ecommerce_orders.
+            var affected = await conn.ExecuteAsync(new CommandDefinition(
+                DeleteOrderSql, new { OrderId = orderId }, tx, cancellationToken: ct));
+
+            tx.Commit();
+            return affected > 0;
+        }
+        catch
+        {
+            // using tx => rollback khi Dispose.
+            throw;
+        }
     }
 
     // ---------- Danh sách (GET) ----------
@@ -593,18 +717,19 @@ public sealed class EcommerceRepository : IEcommerceRepository
         return new ValidatePromotionResult(true, promo.CouponCode, discount, orderAmount - discount, null);
     }
 
-    /// <summary>Serialize JsonElement thành chuỗi JSON object; null/không phải object -> "{}".</summary>
-    private static string ToJsonObject(JsonElement? element)
-    {
-        if (element is not { } e || e.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return "{}";
-        if (e.ValueKind != JsonValueKind.Object)
-            throw new EcommerceException("Trường JSON phải là object.");
-        return e.GetRawText();
-    }
+    /// <summary>Serialize JsonElement thành chuỗi JSON object (dùng helper chung).</summary>
+    private static string ToJsonObject(JsonElement? element) =>
+        JsonHelpers.ToJsonObject(element, _ => new EcommerceException("Trường JSON phải là object."));
 
     private static DbString Ansi(string? value, int length) =>
         new() { Value = value ?? string.Empty, IsAnsi = true, Length = length };
+
+    private static bool IsStockReleasedStatus(string? status) =>
+        status is not null && (status.Equals("cancelled", StringComparison.OrdinalIgnoreCase)
+            || status.Equals("returned", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsActiveOrderStatus(string? status) =>
+        status is not null && status.ToLowerInvariant() is "pending" or "confirmed" or "packing" or "shipping" or "delivered";
 
     // ---------- Row models (Dapper) ----------
 

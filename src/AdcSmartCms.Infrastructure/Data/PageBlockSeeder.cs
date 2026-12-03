@@ -7,8 +7,9 @@ using Dapper;
 namespace AdcSmartCms.Infrastructure.Data;
 
 /// <summary>
-/// Tạo entry 'page' (single) cho mỗi template page_* + gắn block (data-cms-block) vào cms_entry_blocks.
-/// Idempotent: entry page đã có (site_id, content_type_id, slug) thì bỏ qua; block khớp
+/// Tạo entry 'page' (single) ở trạng thái published cho mỗi template page_* + gắn block
+/// (data-cms-block) vào cms_entry_blocks. Idempotent: entry page đã có (site_id, content_type_id, slug)
+/// thì bỏ qua; entry 'draft' chưa từng publish (seed bởi bản cũ) được promote sang 'published'; block khớp
 /// (entry_id, zone_key, component_type_id) đã có thì bỏ qua.
 /// Dapper: Anonymous Object thuần (KHÔNG DbString/DynamicParameters cho cột nullable).
 /// </summary>
@@ -43,9 +44,19 @@ public sealed class PageBlockSeeder : IPageBlockSeeder
         """;
 
     private const string InsertEntrySql = """
-        INSERT INTO dbo.cms_entries (site_id, content_type_id, status, base_data)
+        INSERT INTO dbo.cms_entries (site_id, content_type_id, status, base_data, published_at)
         OUTPUT INSERTED.id
-        VALUES (@SiteId, @ContentTypeId, 'draft', '{}');
+        VALUES (@SiteId, @ContentTypeId, 'published', '{}', SYSDATETIMEOFFSET());
+        """;
+
+    // Bản seed cũ tạo entry ở 'draft' nên public filter (status='published') không thấy.
+    // Chỉ promote entry draft CHƯA từng publish; entry admin đã unpublish có published_at nên được giữ nguyên.
+    private const string PromoteLegacyDraftSql = """
+        UPDATE dbo.cms_entries
+        SET status = 'published',
+            published_at = SYSDATETIMEOFFSET(),
+            updated_at = SYSDATETIMEOFFSET()
+        WHERE id = @EntryId AND status = 'draft' AND published_at IS NULL;
         """;
 
     private const string InsertLocaleSql = """
@@ -105,6 +116,8 @@ public sealed class PageBlockSeeder : IPageBlockSeeder
                 if (existingEntryId is { } eid)
                 {
                     entryId = eid;
+                    await conn.ExecuteAsync(new CommandDefinition(
+                        PromoteLegacyDraftSql, new { EntryId = entryId }, tx, cancellationToken: ct));
                     pagesSkipped++;
                 }
                 else
@@ -119,7 +132,7 @@ public sealed class PageBlockSeeder : IPageBlockSeeder
                     {
                         SiteId = siteId,
                         EntryId = entryId,
-                        Title = DisplayNameOf(slug),
+                        Title = DisplayNames.Of(slug),
                         Slug = slug
                     }, tx, cancellationToken: ct));
                     pagesCreated++;
@@ -164,12 +177,5 @@ public sealed class PageBlockSeeder : IPageBlockSeeder
         }
 
         return new PageSeedResult(pagesCreated, pagesSkipped, blocksCreated, blocksSkipped, slugs);
-    }
-
-    /// <summary>"gioi-thieu" -> "Gioi Thieu".</summary>
-    private static string DisplayNameOf(string slug)
-    {
-        var parts = slug.Split('-', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(' ', parts.Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
     }
 }

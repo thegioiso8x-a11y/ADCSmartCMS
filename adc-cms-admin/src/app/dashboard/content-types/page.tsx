@@ -14,19 +14,22 @@ import type { ContentType, FieldDefinition } from '@/lib/types';
 
 const { Title, Text } = Typography;
 
-/** Màu Tag theo "kind" của content type. */
+/** Màu Tag theo "kind" của content type (kind lạ -> 'default'). */
 const KIND_COLOR: Record<string, string> = {
   collection: 'geekblue',
   single: 'purple',
-  taxonomy: 'cyan',
+  component: 'orange',
   page: 'blue',
+  taxonomy: 'cyan',
 };
 
-/** Danh sách kind cho Select. */
+/** Danh sách kind cho Select (đồng bộ với KIND_COLOR). */
 const KIND_OPTIONS = [
   { label: 'Collection (danh sách)', value: 'collection' },
   { label: 'Single (trang đơn)', value: 'single' },
   { label: 'Component (khối)', value: 'component' },
+  { label: 'Page (trang)', value: 'page' },
+  { label: 'Taxonomy (phân loại)', value: 'taxonomy' },
 ];
 
 /** Danh sách field type cho Select. */

@@ -9,6 +9,8 @@ import {
   PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, AppstoreAddOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
 import api from '@/lib/api';
+import { formatVnd } from '@/lib/format';
+import { parseJsonObject } from '@/lib/json';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ContentType, FilteredEntry, FilterEntriesResponse } from '@/lib/types';
 
@@ -71,24 +73,6 @@ interface MatrixFormValues {
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/** Định dạng tiền VNĐ. */
-function formatVnd(value: number): string {
-  return `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
-}
-
-/** Parse an toàn chuỗi JSON object -> Record. */
-function parseJsonObject(raw?: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 /** Sinh mã SKU gợi ý từ tổ hợp thuộc tính (bỏ dấu, viết hoa, nối bằng '-'). */
 function buildSkuSuggestion(options: Record<string, string>): string {

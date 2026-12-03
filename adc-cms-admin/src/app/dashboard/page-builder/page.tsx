@@ -47,6 +47,8 @@ interface CanvasBlock {
   data: Record<string, unknown>;
   /** true = khối mới thêm, chưa có trong DB. */
   isNew: boolean;
+  /** componentTypeId thật từ DB (khối đã lưu); khối mới resolve theo zone_key. */
+  componentTypeId?: string;
 }
 
 /** GET /api/entries/{entryId}/blocks -> EntryBlockDto */
@@ -311,8 +313,6 @@ export default function PageBuilderPage() {
 
   // ----- Canvas -----
   const [blocks, setBlocks] = useState<CanvasBlock[]>([]);
-  /** Snapshot blocks đã lưu trong DB (để diff khi Lưu cấu hình). */
-  const [savedBlocks, setSavedBlocks] = useState<CanvasBlock[]>([]);
   const [blocksLoading, setBlocksLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -401,16 +401,15 @@ export default function PageBuilderPage() {
             isVisible: d.isVisible,
             data: parseBlockData(d.blockData),
             isNew: false,
+            componentTypeId: d.componentTypeId,
           };
         });
 
         setBlocks(mapped);
-        setSavedBlocks(mapped);
       } catch (err: unknown) {
         const e = err as { response?: { data?: { error?: string } } };
         message.error(e?.response?.data?.error || 'Không tải được danh sách khối');
         setBlocks([]);
-        setSavedBlocks([]);
       } finally {
         setBlocksLoading(false);
       }
@@ -489,86 +488,38 @@ export default function PageBuilderPage() {
     setEditingBlock(null);
   };
 
-  /** Lưu cấu hình: diff với snapshot rồi POST/PUT/DELETE song song. */
+  /** Lưu cấu hình: gửi toàn bộ khối trong 1 request (backend transaction) rồi reload ID thật. */
   const handleSaveConfig = async () => {
     if (!selectedEntryId) {
       message.error('Vui lòng chọn Entry trước khi lưu cấu hình.');
       return;
     }
-    if (!componentTypeId) {
-      message.error('Không xác định được componentTypeId. Vui lòng chọn Content Type.');
-      return;
-    }
 
     setSaving(true);
     try {
-      const savedIds = new Set(savedBlocks.map((b) => b.id));
-      const currentIds = new Set(blocks.map((b) => b.id));
+      // componentTypeId: khối đã lưu giữ nguyên type thật; khối mới map theo zone_key (api_id),
+      // fallback Content Type đang chọn để không chặn lưu khi site chưa khai báo component type.
+      const resolveComponentTypeId = (b: CanvasBlock): string | null => {
+        if (b.componentTypeId) return b.componentTypeId;
+        const matched = contentTypes.find((ct) => ct.apiId === b.type);
+        return matched?.id ?? componentTypeId ?? null;
+      };
 
-      // 1) Khối mới thêm -> POST
-      const toCreate = blocks.filter((b) => b.isNew || !savedIds.has(b.id));
+      const payload = {
+        locale: DEFAULT_LOCALE,
+        blocks: blocks.map((b, index) => ({
+          id: b.isNew ? null : b.id,
+          zoneKey: b.type,
+          componentTypeId: resolveComponentTypeId(b),
+          blockData: b.data,
+          sortOrder: index,
+          isVisible: b.isVisible,
+        })),
+      };
 
-      // 2) Khối bị xóa khỏi canvas -> DELETE
-      const toDelete = savedBlocks.filter((b) => !currentIds.has(b.id));
+      await api.put(`/api/entries/${selectedEntryId}/blocks/batch`, payload);
 
-      // 3) Khối đã có nhưng thay đổi data / isVisible / sortOrder -> PUT
-      const toUpdate = blocks.filter((b) => {
-        if (b.isNew || !savedIds.has(b.id)) return false;
-        const old = savedBlocks.find((s) => s.id === b.id);
-        if (!old) return false;
-        const newIndex = blocks.findIndex((x) => x.id === b.id);
-        const oldIndex = savedBlocks.findIndex((x) => x.id === b.id);
-        return (
-          JSON.stringify(old.data) !== JSON.stringify(b.data) ||
-          old.isVisible !== b.isVisible ||
-          newIndex !== oldIndex
-        );
-      });
-
-      const tasks: Promise<unknown>[] = [];
-
-      // POST: tạo khối mới
-      toCreate.forEach((b) => {
-        const sortOrder = blocks.findIndex((x) => x.id === b.id);
-        tasks.push(
-          api.post(`/api/entries/${selectedEntryId}/blocks`, {
-            locale: DEFAULT_LOCALE,
-            zoneKey: b.type,
-            componentTypeId,
-            blockData: b.data,
-            sortOrder: sortOrder < 0 ? 0 : sortOrder,
-            isVisible: b.isVisible,
-          })
-        );
-      });
-
-      // PUT: cập nhật khối đã có
-      toUpdate.forEach((b) => {
-        const sortOrder = blocks.findIndex((x) => x.id === b.id);
-        tasks.push(
-          api.put(`/api/blocks/${b.id}`, {
-            blockData: b.data,
-            sortOrder: sortOrder < 0 ? 0 : sortOrder,
-            isVisible: b.isVisible,
-          })
-        );
-      });
-
-      // DELETE: xóa khối đã bị bỏ khỏi canvas
-      toDelete.forEach((b) => {
-        tasks.push(api.delete(`/api/blocks/${b.id}`));
-      });
-
-      if (tasks.length === 0) {
-        message.info('Không có thay đổi nào cần lưu.');
-        return;
-      }
-
-      await Promise.all(tasks);
-
-      message.success(
-        `Đã lưu cấu hình: ${toCreate.length} tạo mới, ${toUpdate.length} cập nhật, ${toDelete.length} xóa.`
-      );
+      message.success(`Đã lưu cấu hình ${payload.blocks.length} khối.`);
 
       // Reload lại từ DB để đồng bộ ID thật cho các khối mới.
       await loadBlocks(selectedEntryId);
@@ -675,7 +626,6 @@ export default function PageBuilderPage() {
               setSelectedEntryId(undefined);
               setEntries([]);
               setBlocks([]);
-              setSavedBlocks([]);
               if (v) loadEntries(v);
             }}
             options={contentTypes.map((ct) => ({
@@ -696,7 +646,6 @@ export default function PageBuilderPage() {
               if (v) loadBlocks(v);
               else {
                 setBlocks([]);
-                setSavedBlocks([]);
               }
             }}
             options={entries.map((e) => ({

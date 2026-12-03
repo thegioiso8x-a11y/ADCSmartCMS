@@ -7,9 +7,12 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
   FileTextOutlined, PlusOutlined, SearchOutlined, ReloadOutlined, EditOutlined, DeleteOutlined,
+  CloudUploadOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import { parseJsonObject } from '@/lib/json';
+import { getApiErrorMessage } from '@/lib/apiError';
 import { useAuthStore } from '@/store/useAuthStore';
 import DynamicFormWrapper from '@/components/DynamicFormWrapper';
 import type { RJSFSchema } from '@rjsf/utils';
@@ -111,19 +114,6 @@ function buildSchema(fields: FieldDefinition[]): RJSFSchema {
   return { type: 'object', properties, required } as RJSFSchema;
 }
 
-/** Parse an toàn chuỗi JSON object -> Record (dùng khi nạp dữ liệu vào form Sửa). */
-function parseJsonObject(raw?: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 export default function EntriesPage() {
   const siteId = useAuthStore((state) => state.siteId);
 
@@ -153,8 +143,8 @@ export default function EntriesPage() {
       try {
         const res = await api.get<ContentType[]>('/api/content-types', { params: { siteId } });
         setContentTypes(res.data ?? []);
-      } catch (err: any) {
-        message.error(err?.response?.data?.error || 'Không tải được danh sách Content Types');
+      } catch (err: unknown) {
+        message.error(getApiErrorMessage(err, 'Không tải được danh sách Content Types'));
       }
     })();
   }, [siteId]);
@@ -174,6 +164,8 @@ export default function EntriesPage() {
             siteId,
             // undefined => axios bỏ qua param trên URL => backend lấy toàn bộ content type.
             contentTypeApiId: selectedType || undefined,
+            // Admin cần thấy cả draft/in_review... để xuất bản; public không truyền status (mặc định published).
+            status: 'all',
             keyword: appliedKeyword || undefined,
             pageIndex: page,
             pageSize: PAGE_SIZE,
@@ -217,8 +209,8 @@ export default function EntriesPage() {
           { params: { siteId } }
         );
         setFields(res.data ?? []);
-      } catch (err: any) {
-        message.error(err?.response?.data?.error || 'Không tải được Fields của Content Type');
+      } catch (err: unknown) {
+        message.error(getApiErrorMessage(err, 'Không tải được Fields của Content Type'));
       } finally {
         setFieldsLoading(false);
       }
@@ -302,8 +294,8 @@ export default function EntriesPage() {
       setDrawerOpen(false);
       setEditingEntry(null);
       await loadEntries(isEdit ? pageIndex : 1);
-    } catch (err: any) {
-      message.error(err?.response?.data?.error || (isEdit ? 'Cập nhật thất bại' : 'Tạo nội dung thất bại'));
+    } catch (err: unknown) {
+      message.error(getApiErrorMessage(err, isEdit ? 'Cập nhật thất bại' : 'Tạo nội dung thất bại'));
     } finally {
       setSubmitting(false);
     }
@@ -315,8 +307,19 @@ export default function EntriesPage() {
       await api.delete(`/api/entries/${record.entryId}`);
       message.success('Đã xóa nội dung');
       await loadEntries(pageIndex);
-    } catch (err: any) {
-      message.error(err?.response?.data?.error || 'Xóa nội dung thất bại');
+    } catch (err: unknown) {
+      message.error(getApiErrorMessage(err, 'Xóa nội dung thất bại'));
+    }
+  };
+
+  /** Xuất bản entry (draft/in_review/... -> published). */
+  const handlePublish = async (record: FilteredEntry) => {
+    try {
+      await api.put(`/api/entries/${record.entryId}/status`, { status: 'published' });
+      message.success('Đã xuất bản nội dung');
+      await loadEntries(pageIndex);
+    } catch (err: unknown) {
+      message.error(getApiErrorMessage(err, 'Xuất bản thất bại'));
     }
   };
 
@@ -363,10 +366,23 @@ export default function EntriesPage() {
     {
       title: 'Thao tác',
       key: 'action',
-      width: 170,
+      width: 260,
       align: 'right',
       render: (_, record) => (
         <Space size="small">
+          {record.status !== 'published' ? (
+            <Popconfirm
+              title="Xuất bản nội dung này?"
+              description="Entry sẽ hiển thị trên website public."
+              okText="Xuất bản"
+              cancelText="Hủy"
+              onConfirm={() => handlePublish(record)}
+            >
+              <Button type="link" icon={<CloudUploadOutlined />} className="font-medium">
+                Xuất bản
+              </Button>
+            </Popconfirm>
+          ) : null}
           <Button type="link" icon={<EditOutlined />} className="font-medium" onClick={() => openEdit(record)}>
             Sửa
           </Button>

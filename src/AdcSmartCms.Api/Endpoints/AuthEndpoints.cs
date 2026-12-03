@@ -7,7 +7,7 @@ public static class AuthEndpoints
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         // POST /api/auth/login: nhận email/password, trả JWT nếu đúng (401 nếu sai).
-        app.MapPost("/api/auth/login", async (LoginRequest request, IAuthService auth, CancellationToken ct) =>
+        app.MapPost("/api/auth/login", async (LoginRequest request, IAuthService auth, ILogger<Program> logger, HttpContext http, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Email))
                 return Results.BadRequest(new { error = "email là bắt buộc." });
@@ -24,8 +24,10 @@ public static class AuthEndpoints
             }
             catch (Exception ex)
             {
-                // Trả lỗi rõ ràng thay vì 500 mờ (thường do DB không kết nối được).
-                return Results.Json(new { error = "Đăng nhập thất bại (lỗi hệ thống).", detail = ex.Message },
+                // Không trả chi tiết exception/SQL ra client; chi tiết ghi log server-side.
+                logger.LogError(ex, "Login failed for {Email}", request.Email);
+                return Results.Json(
+                    new { error = "Đăng nhập thất bại (lỗi hệ thống).", traceId = http.TraceIdentifier },
                     statusCode: StatusCodes.Status500InternalServerError);
             }
         }).AllowAnonymous();
@@ -53,8 +55,9 @@ public static class AuthEndpoints
             Results.Ok(await auth.GetUsersAsync(ct))).RequireAuthorization();
 
         // POST /api/users: tạo user mới từ trang quản trị.
-        app.MapPost("/api/users", async (CreateUserRequest request, IAuthService auth, CancellationToken ct) =>
+        app.MapPost("/api/users", async (CreateUserRequest request, IAuthService auth, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             if (string.IsNullOrWhiteSpace(request.Email))
                 return Results.BadRequest(new { error = "email là bắt buộc." });
             if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
@@ -69,8 +72,9 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         // PUT /api/users/{id}: cập nhật user (null = giữ nguyên).
-        app.MapPut("/api/users/{id:guid}", async (Guid id, UpdateUserRequest request, IAuthService auth, CancellationToken ct) =>
+        app.MapPut("/api/users/{id:guid}", async (Guid id, UpdateUserRequest request, IAuthService auth, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             if (request.Password is not null && request.Password.Length < 6)
                 return Results.BadRequest(new { error = "password phải có ít nhất 6 ký tự." });
 
@@ -81,8 +85,9 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         // DELETE /api/users/{id}: xóa user (cascade xóa user_roles).
-        app.MapDelete("/api/users/{id:guid}", async (Guid id, IAuthService auth, CancellationToken ct) =>
+        app.MapDelete("/api/users/{id:guid}", async (Guid id, IAuthService auth, HttpContext http, CancellationToken ct) =>
         {
+            if (SuperAdminGuard.Forbid(http) is { } forbidden) return forbidden;
             var deleted = await auth.DeleteUserAsync(id, ct);
             return deleted
                 ? Results.Ok(new { userId = id, status = "deleted" })

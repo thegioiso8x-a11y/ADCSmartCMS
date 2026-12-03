@@ -148,10 +148,11 @@ public static class ThemeEndpoints
             if (model is null)
                 return Results.NotFound(new { error = $"Không tìm thấy theme id '{themeId}'." });
 
-            // Resolve siteId TRƯỚC PersistAsync để content type được tạo đúng site.
-            var resolvedSiteId = siteId is { } s && s != Guid.Empty
-                ? s
-                : Guid.Parse("2FD0078F-0043-4083-B34F-4BDF7BF6A604");
+            // siteId bắt buộc: không fallback GUID hardcode để tránh ghi nhầm site.
+            if (siteId is null || siteId == Guid.Empty)
+                return Results.BadRequest(new { error = "siteId là bắt buộc." });
+
+            var resolvedSiteId = siteId.Value;
 
             var persisted = await generator.PersistAsync(themeId, resolvedSiteId, ct);
 

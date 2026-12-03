@@ -51,7 +51,18 @@ public sealed class MenuItemNode
     public string? HierarchyPath { get; set; }
     public int SortOrder { get; set; }
     public bool IsVisible { get; set; }
+    /// <summary>URL đã resolve theo route_slug/entry_slug thật (entry/collection); null nếu chưa xác định.</summary>
+    public string? ResolvedUrl { get; set; }
     public List<MenuItemNode> Children { get; set; } = new();
+}
+
+/// <summary>Thông tin định tuyến của entry đích (cho menu link_type 'entry'/'collection').</summary>
+public sealed class MenuEntryLink
+{
+    public Guid EntryId { get; set; }
+    public string? EntrySlug { get; set; }
+    public string? RouteSlug { get; set; }
+    public string? ContentTypeApiId { get; set; }
 }
 
 /// <summary>Kết quả GET /api/menus: thông tin menu + cây mục menu đa cấp.</summary>
@@ -99,7 +110,10 @@ public sealed record UpdateMenuItemRequest(
     string? CustomUrl,
     int? SortOrder,
     bool? TargetBlank,
-    Guid? ParentId = null);
+    Guid? ParentId = null,
+    string? LinkType = null,
+    Guid? TargetEntryId = null,
+    bool? IsVisible = null);
 
 public interface IMenuRepository
 {
@@ -111,6 +125,12 @@ public interface IMenuRepository
 
     /// <summary>Lấy toàn bộ mục menu (phẳng, sắp theo hierarchy_path) của 1 menu.</summary>
     Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(Guid menuId, CancellationToken ct);
+
+    /// <summary>
+    /// Lấy thông tin định tuyến (slug entry + route_slug content type) của các entry đích trong menu.
+    /// Trả dictionary EntryId -> MenuEntryLink; bỏ qua entry không thuộc site.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, MenuEntryLink>> GetEntryLinksAsync(Guid siteId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct);
 
     /// <summary>Tạo menu mới; trả null nếu menu_code đã tồn tại trong site.</summary>
     Task<MenuDto?> CreateMenuAsync(CreateMenuRequest request, CancellationToken ct);

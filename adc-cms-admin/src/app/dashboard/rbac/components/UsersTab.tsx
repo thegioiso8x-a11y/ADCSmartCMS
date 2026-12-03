@@ -2,32 +2,42 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Form, Select, Space, message, Empty, Popconfirm, Alert, Avatar,
+  Table, Tag, Button, Modal, Form, Select, Input, Switch, Space, message, Empty, Popconfirm,
+  Alert, Avatar,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { UserAddOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import {
+  UserAddOutlined, ReloadOutlined, SafetyCertificateOutlined, PlusOutlined, EditOutlined,
+  DeleteOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { Role } from './RolesTab';
+import type { Role, UserRow } from '@/lib/types';
 
 // ============================================================================
 // Types
 // ============================================================================
 
-/** GET /api/users -> UserListItemDto */
-export interface UserRow {
-  id: string;
-  fullName: string;
-  email: string;
-  avatarUrl?: string | null;
-  isSuperAdmin: boolean;
-  isActive: boolean;
-  lastLoginAt?: string | null;
-  createdAt?: string | null;
-}
+export type { UserRow } from '@/lib/types';
 
 interface AssignRoleFormValues {
   roleId: string;
+}
+
+interface CreateUserFormValues {
+  email: string;
+  password: string;
+  fullName: string;
+  isSuperAdmin: boolean;
+  isActive: boolean;
+}
+
+interface UpdateUserFormValues {
+  fullName?: string;
+  password?: string;
+  isSuperAdmin: boolean;
+  isActive: boolean;
 }
 
 // ============================================================================
@@ -78,8 +88,14 @@ function toRoleCodeArray(data: unknown): string[] {
   return [];
 }
 
+/** Lấy message lỗi từ response API. */
+function apiErrorMessage(err: unknown, fallback: string): string {
+  const e = err as { response?: { data?: { error?: string } } };
+  return e?.response?.data?.error || fallback;
+}
+
 // ============================================================================
-// Component
+// Component — nguồn duy nhất cho quản lý user (CRUD + gán quyền)
 // ============================================================================
 
 export default function UsersTab() {
@@ -93,10 +109,21 @@ export default function UsersTab() {
   // Map userId -> danh sách roleCode đã gán (tải từ API).
   const [userRoles, setUserRoles] = useState<Record<string, string[]>>({});
 
+  // Modal gán quyền
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRow | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<AssignRoleFormValues>();
+
+  // Modal thêm / sửa / xóa user
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createForm] = Form.useForm<CreateUserFormValues>();
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [editing, setEditing] = useState<UserRow | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [editForm] = Form.useForm<UpdateUserFormValues>();
 
   /** Tải danh sách user (GET /api/users). */
   const loadUsers = useCallback(async () => {
@@ -105,8 +132,7 @@ export default function UsersTab() {
       const res = await api.get<unknown>('/api/users');
       setUsers(toUserArray(res.data));
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      message.error(e?.response?.data?.error || 'Không tải được danh sách người dùng');
+      message.error(apiErrorMessage(err, 'Không tải được danh sách người dùng'));
       setUsers([]);
     } finally {
       setUsersLoading(false);
@@ -121,8 +147,7 @@ export default function UsersTab() {
       const res = await api.get<unknown>('/api/rbac/roles', { params: { siteId } });
       setRoles(toRoleArray(res.data));
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      message.error(e?.response?.data?.error || 'Không tải được danh sách Role');
+      message.error(apiErrorMessage(err, 'Không tải được danh sách Role'));
       setRoles([]);
     } finally {
       setRolesLoading(false);
@@ -154,14 +179,103 @@ export default function UsersTab() {
     loadUserRoles();
   }, [loadUserRoles]);
 
-  /** Mở Modal gán quyền. */
+  // ----- CRUD user -----
+
+  const openCreate = () => {
+    createForm.resetFields();
+    createForm.setFieldsValue({ isSuperAdmin: false, isActive: true });
+    setCreateOpen(true);
+  };
+
+  /** POST /api/users */
+  const handleCreate = async () => {
+    let values: CreateUserFormValues;
+    try {
+      values = await createForm.validateFields();
+    } catch {
+      return;
+    }
+
+    setCreating(true);
+    try {
+      await api.post('/api/users', {
+        email: values.email.trim(),
+        password: values.password,
+        fullName: values.fullName.trim(),
+        isSuperAdmin: values.isSuperAdmin,
+        isActive: values.isActive,
+      });
+      message.success('Tạo người dùng thành công');
+      setCreateOpen(false);
+      await loadUsers();
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } }).response?.status;
+      message.error(status === 409 ? 'Email này đã tồn tại.' : apiErrorMessage(err, 'Tạo người dùng thất bại'));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const openEdit = (record: UserRow) => {
+    setEditing(record);
+    editForm.setFieldsValue({
+      fullName: record.fullName,
+      password: '',
+      isSuperAdmin: record.isSuperAdmin,
+      isActive: record.isActive,
+    });
+    setEditOpen(true);
+  };
+
+  /** PUT /api/users/{id} */
+  const handleUpdate = async () => {
+    if (!editing) return;
+    let values: UpdateUserFormValues;
+    try {
+      values = await editForm.validateFields();
+    } catch {
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      await api.put(`/api/users/${editing.id}`, {
+        fullName: values.fullName?.trim() || null,
+        password: values.password?.trim() || null,
+        isSuperAdmin: values.isSuperAdmin,
+        isActive: values.isActive,
+      });
+      message.success('Cập nhật người dùng thành công');
+      setEditOpen(false);
+      setEditing(null);
+      await loadUsers();
+    } catch (err: unknown) {
+      message.error(apiErrorMessage(err, 'Cập nhật thất bại'));
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  /** DELETE /api/users/{id} */
+  const handleDelete = async (record: UserRow) => {
+    try {
+      await api.delete(`/api/users/${record.id}`);
+      message.success('Đã xóa người dùng');
+      await loadUsers();
+    } catch (err: unknown) {
+      message.error(apiErrorMessage(err, 'Xóa thất bại'));
+    }
+  };
+
+  // ----- Gán / thu hồi role -----
+
   const openAssignRole = (record: UserRow) => {
     setEditingUser(record);
     form.resetFields();
     setModalOpen(true);
   };
 
-  /** Submit gán role (POST /api/rbac/users/{userId}/roles). */
+  /** POST /api/rbac/users/{userId}/roles */
   const handleSubmit = async () => {
     if (!editingUser) return;
     let values: AssignRoleFormValues;
@@ -179,22 +293,20 @@ export default function UsersTab() {
       setEditingUser(null);
       await loadUserRoles();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      message.error(e?.response?.data?.error || 'Gán quyền thất bại');
+      message.error(apiErrorMessage(err, 'Gán quyền thất bại'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  /** Thu hồi role khỏi user (DELETE /api/rbac/users/{userId}/roles/{roleId}). */
+  /** DELETE /api/rbac/users/{userId}/roles/{roleId} */
   const handleRevoke = async (record: UserRow, roleId: string) => {
     try {
       await api.delete(`/api/rbac/users/${record.id}/roles/${roleId}`);
       message.success('Đã thu hồi quyền');
       await loadUserRoles();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      message.error(e?.response?.data?.error || 'Thu hồi quyền thất bại');
+      message.error(apiErrorMessage(err, 'Thu hồi quyền thất bại'));
     }
   };
 
@@ -240,6 +352,18 @@ export default function UsersTab() {
       ),
     },
     {
+      title: 'Đăng nhập gần nhất',
+      dataIndex: 'lastLoginAt',
+      key: 'lastLoginAt',
+      width: 170,
+      render: (v?: string | null) =>
+        v ? (
+          <span className="text-slate-600">{dayjs(v).format('DD/MM/YYYY HH:mm')}</span>
+        ) : (
+          <span className="text-slate-400">Chưa đăng nhập</span>
+        ),
+    },
+    {
       title: 'Roles đã gán',
       key: 'roles',
       render: (_, record) => {
@@ -272,17 +396,29 @@ export default function UsersTab() {
     {
       title: 'Thao tác',
       key: 'action',
-      width: 160,
+      width: 250,
       align: 'right',
       render: (_, record) => (
-        <Button
-          type="link"
-          icon={<UserAddOutlined />}
-          className="font-medium"
-          onClick={() => openAssignRole(record)}
-        >
-          Gán quyền
-        </Button>
+        <Space size="small">
+          <Button type="link" icon={<UserAddOutlined />} className="font-medium" onClick={() => openAssignRole(record)}>
+            Gán quyền
+          </Button>
+          <Button type="link" icon={<EditOutlined />} className="font-medium" onClick={() => openEdit(record)}>
+            Sửa
+          </Button>
+          <Popconfirm
+            title="Xóa người dùng này?"
+            description="Toàn bộ role đã gán của user cũng sẽ bị xóa."
+            okText="Xóa"
+            cancelText="Hủy"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleDelete(record)}
+          >
+            <Button type="link" danger icon={<DeleteOutlined />} className="font-medium">
+              Xóa
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -292,12 +428,20 @@ export default function UsersTab() {
       <Alert
         type="info"
         showIcon
-        message="Danh sách người dùng tải từ GET /api/users. Nút 'Gán quyền' gọi POST /api/rbac/users/{userId}/roles."
+        message="Quản lý tập trung: GET/POST/PUT/DELETE /api/users và gán/thu hồi role qua /api/rbac/users/{userId}/roles."
         className="rounded-xl"
       />
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
         <Space wrap size="middle" className="w-full">
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openCreate}
+            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
+          >
+            Thêm người dùng
+          </Button>
           <Button
             icon={<ReloadOutlined />}
             onClick={() => {
@@ -323,6 +467,7 @@ export default function UsersTab() {
         />
       </div>
 
+      {/* Modal gán quyền */}
       <Modal
         title={<span className="font-semibold">Gán quyền cho người dùng</span>}
         open={modalOpen}
@@ -364,6 +509,102 @@ export default function UsersTab() {
               }))}
             />
           </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Modal thêm người dùng */}
+      <Modal
+        title={<span className="font-semibold">Thêm người dùng mới</span>}
+        open={createOpen}
+        onCancel={() => setCreateOpen(false)}
+        onOk={handleCreate}
+        confirmLoading={creating}
+        okText="Tạo mới"
+        cancelText="Hủy"
+        width={560}
+        destroyOnHidden
+      >
+        <Form form={createForm} layout="vertical" requiredMark="optional" className="mt-4">
+          <Form.Item
+            name="email"
+            label="Email"
+            rules={[
+              { required: true, message: 'Vui lòng nhập email' },
+              { type: 'email', message: 'Email không hợp lệ' },
+            ]}
+          >
+            <Input placeholder="user@test.com" className="rounded-lg" />
+          </Form.Item>
+          <Form.Item
+            name="fullName"
+            label="Họ và tên"
+            rules={[{ required: true, message: 'Vui lòng nhập họ tên' }]}
+          >
+            <Input placeholder="Nguyễn Văn A" className="rounded-lg" />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            label="Mật khẩu"
+            rules={[
+              { required: true, message: 'Vui lòng nhập mật khẩu' },
+              { min: 6, message: 'Mật khẩu phải có ít nhất 6 ký tự' },
+            ]}
+          >
+            <Input.Password placeholder="Tối thiểu 6 ký tự" className="rounded-lg" />
+          </Form.Item>
+          <div className="grid grid-cols-2 gap-x-4">
+            <Form.Item name="isSuperAdmin" label="Super Admin" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="isActive" label="Kích hoạt" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </div>
+        </Form>
+      </Modal>
+
+      {/* Modal sửa người dùng */}
+      <Modal
+        title={<span className="font-semibold">Sửa người dùng</span>}
+        open={editOpen}
+        onCancel={() => {
+          setEditOpen(false);
+          setEditing(null);
+        }}
+        onOk={handleUpdate}
+        confirmLoading={updating}
+        okText="Lưu thay đổi"
+        cancelText="Hủy"
+        width={560}
+        destroyOnHidden
+      >
+        {editing ? (
+          <div className="mb-4 rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Email (không thể đổi)</div>
+            <div className="font-mono font-semibold text-slate-800">{editing.email}</div>
+          </div>
+        ) : null}
+
+        <Form form={editForm} layout="vertical" requiredMark="optional">
+          <Form.Item name="fullName" label="Họ và tên">
+            <Input placeholder="Nguyễn Văn A" className="rounded-lg" />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            label="Mật khẩu mới"
+            extra="Để trống nếu không muốn đổi mật khẩu."
+            rules={[{ min: 6, message: 'Mật khẩu phải có ít nhất 6 ký tự' }]}
+          >
+            <Input.Password placeholder="Tối thiểu 6 ký tự" className="rounded-lg" />
+          </Form.Item>
+          <div className="grid grid-cols-2 gap-x-4">
+            <Form.Item name="isSuperAdmin" label="Super Admin" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="isActive" label="Kích hoạt" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </div>
         </Form>
       </Modal>
     </div>

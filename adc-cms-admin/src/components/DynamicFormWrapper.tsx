@@ -6,8 +6,10 @@ import type FormCore from '@rjsf/core';
 import validator from '@rjsf/validator-ajv8';
 import type { RJSFSchema, UiSchema, RegistryWidgetsType, WidgetProps } from '@rjsf/utils';
 import { Button, Input, InputNumber, Switch, Select, DatePicker, Space, Image } from 'antd';
+import dayjs from 'dayjs';
 import { PlusOutlined, SaveOutlined, PictureOutlined, DeleteOutlined } from '@ant-design/icons';
 import TiptapEditor from '@/components/TiptapEditor';
+import { assetUrl } from '@/lib/assetUrl';
 import MediaPickerModal from '@/components/MediaPickerModal';
 
 /**
@@ -41,16 +43,6 @@ const CONTROL_CLASS = 'rounded-lg';
 const ADD_BUTTON_CLASS =
   'w-full h-9 rounded-lg border border-dashed border-indigo-300 text-indigo-600 bg-indigo-50/40 hover:bg-indigo-50 hover:border-indigo-400 font-medium';
 
-/** Base URL backend để ghép với originalUrl (đường dẫn tương đối /uploads/...). */
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5088').replace(/\/+$/, '');
-
-/** Ghép URL đầy đủ cho file media. */
-function fullUrl(url: string): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-}
-
 /**
  * MediaWidget: chọn ảnh từ thư viện Media (Modal AntD) cho field format 'media'.
  * Hiển thị preview ảnh + nút Chọn/Xóa.
@@ -64,7 +56,7 @@ function MediaWidget(props: WidgetProps) {
         {value ? (
           <div className="flex items-center gap-3">
             <Image
-              src={fullUrl(value)}
+              src={assetUrl(value)}
               alt="media"
               width={72}
               height={72}
@@ -173,14 +165,22 @@ const widgets: RegistryWidgetsType = {
       />
     );
   },
-  DateWidget: (props) => (
-    <DatePicker
-      className={`${CONTROL_CLASS} w-full`}
-      showTime
-      disabled={props.disabled || props.readonly}
-      onChange={(d) => props.onChange(d ? d.toISOString() : undefined)}
-    />
-  ),
+  // Hiển thị đúng giá trị datetime đã lưu (string ISO) khi sửa entry; lưu lại dưới dạng ISO.
+  DateWidget: (props) => {
+    const raw = props.value;
+    const parsed =
+      typeof raw === 'string' || typeof raw === 'number' || raw instanceof Date ? dayjs(raw) : null;
+    return (
+      <DatePicker
+        className={`${CONTROL_CLASS} w-full`}
+        showTime
+        format="DD/MM/YYYY HH:mm"
+        value={parsed && parsed.isValid() ? parsed : null}
+        disabled={props.disabled || props.readonly}
+        onChange={(d) => props.onChange(d ? d.toISOString() : undefined)}
+      />
+    );
+  },
   // Rich text editor (Tiptap) cho field có format 'rich_text'.
   RichTextWidget: (props) => (
     <TiptapEditor

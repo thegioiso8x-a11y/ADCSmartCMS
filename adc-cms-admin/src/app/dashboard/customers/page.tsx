@@ -12,6 +12,8 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import { ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR } from '@/lib/ecommerce';
+import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
 
 const { Title, Text } = Typography;
@@ -56,29 +58,9 @@ interface CustomerDetailResponse {
 // Hằng số
 // ============================================================================
 
-const ORDER_STATUS_COLOR: Record<string, string> = {
-  pending: 'gold',
-  confirmed: 'blue',
-  processing: 'geekblue',
-  shipping: 'cyan',
-  completed: 'green',
-  cancelled: 'red',
-};
-
-const PAYMENT_STATUS_COLOR: Record<string, string> = {
-  unpaid: 'orange',
-  paid: 'green',
-  refunded: 'purple',
-};
-
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/** Định dạng tiền VNĐ. */
-function formatVnd(value: number): string {
-  return `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
-}
 
 /** Chuẩn hóa response danh sách khách hàng về CustomerRow[] an toàn. */
 function toCustomerArray(data: unknown): CustomerRow[] {

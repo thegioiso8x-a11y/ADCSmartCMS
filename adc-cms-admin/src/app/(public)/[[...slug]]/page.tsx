@@ -1,13 +1,13 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { renderLiquid } from '@/lib/liquid';
 import { transformHtml } from '@/lib/transformHtml';
 import { injectThemeMenus } from '@/lib/themeMenu';
 import { resolveTemplateKey, composeWithLayout } from '@/lib/themeRouting';
 import {
   loadActiveTheme,
-  getAvailableTemplates,
   loadMenu,
   loadEntries,
   loadEntryBlocks,
@@ -18,6 +18,12 @@ import {
   type MenuTreeResult,
   type ThemeTemplate,
 } from '@/lib/publicData';
+import {
+  pickTemplate,
+  entryToLiquidData,
+  extractCollectionApiIds,
+  readFormDefinition,
+} from '@/lib/publicPage';
 import PublicMenu from '@/components/public/PublicMenu';
 import PublicForm, { type PublicFormField } from '@/components/public/PublicForm';
 
@@ -38,53 +44,6 @@ export const dynamic = 'force-dynamic';
 
 interface PageProps {
   params: Promise<{ slug?: string[] }>;
-}
-
-/** Lấy template theo key; fallback layout_master / page_home nếu thiếu. */
-function pickTemplate(templates: Record<string, ThemeTemplate>, key: string | null): ThemeTemplate | null {
-  if (key && templates[key]) return templates[key];
-  return templates['page_home'] ?? templates['layout_master'] ?? null;
-}
-
-/** Slugify về ASCII gạch nối (bỏ dấu tiếng Việt) — dùng khi slug DB thiếu/có dấu. */
-function slugify(input: string): string {
-  return input
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // bỏ dấu thanh
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-/** Chuyển entry -> object phẳng cho Liquid (base_data + localized_data + title/slug + url). */
-function entryToLiquidData(entry: FilteredEntryItem, routePrefix = ''): Record<string, unknown> {
-  // slug chuẩn: ưu tiên slug DB; nếu thiếu/có dấu -> slugify. TUYỆT ĐỐI không dùng title làm URL.
-  const rawSlug = (entry.slug ?? '').trim();
-  const slug = rawSlug ? slugify(rawSlug) : '';
-  // url = /<routePrefix>/<slug> để link detail (data-cms-link="detail") trỏ đúng trang chi tiết.
-  const url = routePrefix && slug ? `/${routePrefix}/${slug}` : slug ? `/${slug}` : '';
-  return {
-    id: entry.entryId,
-    title: entry.title ?? '',
-    slug,
-    url,
-    published_at: entry.publishedAt ?? '',
-    ...parseJsonObject(entry.baseData),
-    ...parseJsonObject(entry.localizedData),
-  };
-}
-
-/** Quét các api_id collection được nhúng trong compiled_html: `collections.<api_id>`. */
-function extractCollectionApiIds(compiledHtml: string): string[] {
-  const ids = new Set<string>();
-  const re = /collections\.([a-zA-Z0-9_]+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(compiledHtml)) !== null) {
-    if (m[1]) ids.add(m[1]);
-  }
-  return Array.from(ids);
 }
 
 /** Sinh metadata SEO từ dữ liệu entry (nếu có). */
@@ -110,28 +69,25 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function PublicPage({ params }: PageProps) {
   const { slug = [] } = await params;
-  // 1) Theme + templates + menu (song song để giảm thời gian chờ).
-  //    getAvailableTemplates: danh sách templateKey của theme đang active (dùng cho auto-matching route).
-  const [{ theme, templates }, availableTemplateKeys, menu, routeSlugMap] = await Promise.all([
+  // 1) Theme + templates + menu (song song, 2 request theme/template gộp trong loadActiveTheme).
+  const [{ theme, templates }, menu, routeSlugMap] = await Promise.all([
     loadActiveTheme(),
-    getAvailableTemplates(),
     loadMenu('primary_menu'),
     loadRouteSlugMap(),
   ]);
 
-  // Chỉ giữ template thuộc theme đang active (nếu có danh sách) để auto-matching không lẫn theme khác.
-  const activeTemplates: Record<string, ThemeTemplate> =
-    availableTemplateKeys.length > 0
-      ? Object.fromEntries(
-          Object.entries(templates).filter(([key]) => availableTemplateKeys.includes(key))
-        )
-      : templates;
+  // loadActiveTheme chỉ trả template của theme đang active -> dùng trực tiếp làm activeTemplates.
+  const activeTemplates: Record<string, ThemeTemplate> = templates;
 
   const templateKey = resolveTemplateKey(slug, activeTemplates, routeSlugMap);
-  const template = pickTemplate(activeTemplates, templateKey);
+  const isHome = slug.length === 0;
+  const template = pickTemplate(activeTemplates, templateKey, isHome);
+
+  // Route không khớp template nào (không còn fallback page_home) => 404 thật.
+  if (!template && !isHome) notFound();
+
   const assetsBaseUrl = theme?.assetsBaseUrl ?? '';
 
-  const isHome = slug.length === 0;
   const isDetail = slug.length >= 2;
   const isList = slug.length === 1;
 
@@ -148,15 +104,14 @@ export default async function PublicPage({ params }: PageProps) {
   const isPageTemplate = Boolean(template && (template.templateType === 'page' || template.templateKey.startsWith('page_')));
 
   if (isPageTemplate && template) {
-    // Tìm entry 'page' tương ứng: home -> entry mới nhất; page khác -> theo slug (page_gioi_thieu -> gioi-thieu).
-    let pageEntry: FilteredEntryItem | null = null;
-    if (isHome) {
-      const { items } = await loadEntries(null, 1, 1);
-      pageEntry = items[0] ?? null;
-    } else {
-      const pageSlug = slug[slug.length - 1] ?? '';
-      pageEntry = await findEntryBySlug('page', pageSlug);
-    }
+    // Tìm entry 'page' tương ứng: trang chủ suy slug từ templateKey (page_home -> 'home'),
+    // trang khác dùng segment URL (page_gioi_thieu -> gioi-thieu). Không lấy "entry mới nhất"
+    // của mọi content type để tránh đọc nhầm entry collection (news/service...).
+    const templateSlug = template.templateKey.startsWith('page_')
+      ? template.templateKey.slice('page_'.length).replace(/_/g, '-').toLowerCase()
+      : '';
+    const pageSlug = slug[slug.length - 1] || templateSlug;
+    const pageEntry: FilteredEntryItem | null = pageSlug ? await findEntryBySlug('page', pageSlug) : null;
 
     // Map blocks: Record<zone_key, Record<string, unknown>> (merge fallback vào entry).
     const blocksMap: Record<string, Record<string, unknown>> = {};
@@ -190,8 +145,8 @@ export default async function PublicPage({ params }: PageProps) {
       collections,
     };
   } else if (isHome) {
-    // Trang chủ (fallback khi không có template page): lấy block từ entry mới nhất.
-    const { items } = await loadEntries(null, 1, 1);
+    // Trang chủ (fallback khi không có template page): chỉ lấy entry content type 'page'.
+    const { items } = await loadEntries('page', 1, 1);
     const firstEntry = items[0];
     let blocks: Record<string, unknown>[] = [];
     if (firstEntry) {
@@ -203,8 +158,6 @@ export default async function PublicPage({ params }: PageProps) {
     pageData = {
       page_title: 'Trang chủ',
       blocks,
-      home_hero: blocks.find((b) => b.zone_key === 'home_hero') ?? {},
-      home_services: blocks.find((b) => b.zone_key === 'home_services') ?? {},
     };
   } else if (isList) {
     // Danh sách: dùng content type api_id (đã resolve alias route_slug).
@@ -219,35 +172,23 @@ export default async function PublicPage({ params }: PageProps) {
   } else if (isDetail) {
     // Chi tiết: content type api_id (đã resolve alias), segment cuối = slug bài viết.
     const entry = await findEntryBySlug(contentTypeApiId, slug[slug.length - 1]);
+    // Slug không tồn tại trong content type => 404 thật (không render trang rỗng).
+    if (!entry) notFound();
+
+    // routePrefix = segment URL gốc để entry.url trỏ đúng /<route-prefix>/<slug>.
+    const routePrefix = slug[0] ?? contentTypeApiId;
     pageData = {
-      page_title: entry?.title ?? 'Không tìm thấy bài viết',
-      entry: entry ? entryToLiquidData(entry) : null,
+      page_title: entry.title ?? 'Không tìm thấy bài viết',
+      entry: entryToLiquidData(entry, routePrefix),
     };
   } else {
     pageData = { page_title: slug.join(' / ') };
   }
   // 3) Form liên hệ (nếu template khai báo data-cms-form trong extracted_schema).
   if (template) {
-    const schema = parseJsonObject(template.extractedSchema);
-    const forms = schema.forms;
-    if (Array.isArray(forms) && forms.length > 0) {
-      const first = forms[0] as Record<string, unknown>;
-      formCode = typeof first.form_code === 'string' ? first.form_code : '';
-      const rawFields = Array.isArray(first.fields) ? first.fields : [];
-      formFields = rawFields
-        .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object')
-        .map((f) => ({
-          name: String(f.name ?? ''),
-          label: String(f.label ?? f.name ?? ''),
-          type: (f.type === 'email' || f.type === 'tel' || f.type === 'textarea' ? f.type : 'text') as
-            | 'text'
-            | 'email'
-            | 'tel'
-            | 'textarea',
-          required: Boolean(f.required),
-        }))
-        .filter((f) => f.name.length > 0);
-    }
+    const form = readFormDefinition(template.extractedSchema);
+    formCode = form.formCode;
+    formFields = form.fields;
   }
 
   // 4) Render Liquid.

@@ -11,6 +11,8 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '@/lib/api';
+import { ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR } from '@/lib/ecommerce';
+import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ContentType, FilteredEntry, FilterEntriesResponse } from '@/lib/types';
 
@@ -122,29 +124,9 @@ const PAYMENT_METHOD_OPTIONS = [
   { label: 'VietQR', value: 'vietqr' },
 ];
 
-const ORDER_STATUS_COLOR: Record<string, string> = {
-  pending: 'gold',
-  confirmed: 'blue',
-  processing: 'geekblue',
-  shipping: 'cyan',
-  completed: 'green',
-  cancelled: 'red',
-};
-
-const PAYMENT_STATUS_COLOR: Record<string, string> = {
-  unpaid: 'orange',
-  paid: 'green',
-  refunded: 'purple',
-};
-
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/** Định dạng tiền VNĐ. */
-function formatVnd(value: number): string {
-  return `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
-}
 
 /** Chuẩn hóa response danh sách đơn hàng về OrderRow[] an toàn. */
 function toOrderArray(data: unknown): OrderRow[] {

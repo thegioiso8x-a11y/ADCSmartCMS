@@ -215,7 +215,7 @@ public sealed class ThemeMenuSeeder : IThemeMenuSeeder
                 {
                     SiteId = siteId,
                     MenuCode = menu.MenuCode,
-                    MenuName = DisplayNameOf(menu.MenuCode)
+                    MenuName = DisplayNames.Of(menu.MenuCode)
                 }, tx, cancellationToken: ct));
                 menusCreated++;
 
@@ -296,10 +296,4 @@ public sealed class ThemeMenuSeeder : IThemeMenuSeeder
         }
     }
 
-    /// <summary>"primary_menu" -> "Primary Menu".</summary>
-    private static string DisplayNameOf(string menuCode)
-    {
-        var parts = menuCode.Split('_', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(' ', parts.Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
-    }
 }

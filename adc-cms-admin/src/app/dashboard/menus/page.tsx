@@ -253,7 +253,10 @@ export default function MenusPage() {
       if (editingItem) {
         await api.put(`/api/menus/${treeData.menu.id}/items/${editingItem.id}`, {
           titleLocales,
+          linkType: values.linkType,
           customUrl,
+          targetEntryId,
+          isVisible: values.isVisible,
           targetBlank: values.targetBlank,
         });
         message.success('Cập nhật mục menu thành công');

@@ -1,5 +1,5 @@
 'use client';
-import { Card, Row, Col, Button, Typography, Table, Tag, Progress } from 'antd';
+import { Alert, Card, Row, Col, Button, Typography, Table, Tag, Progress } from 'antd';
 import { FileTextOutlined, EyeOutlined, ShoppingCartOutlined, DollarOutlined, PlusOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import Link from 'next/link';
 
@@ -38,6 +38,13 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      <Alert
+        type="info"
+        showIcon
+        message="Số liệu thống kê là dữ liệu minh họa (demo)"
+        description="Các chỉ số bên dưới chưa kết nối API thật. Vui lòng dùng menu Nội dung/Hệ thống để xem dữ liệu thực tế."
+      />
 
       {/* Stats Cards */}
       <Row gutter={[24, 24]}>

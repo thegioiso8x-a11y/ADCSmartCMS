@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import api from '@/lib/api';
+import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
 
 const { Text } = Typography;
@@ -90,11 +91,6 @@ function toPromotionArray(data: unknown): Promotion[] {
     }
   }
   return [];
-}
-
-/** Định dạng tiền VNĐ. */
-function formatVnd(value: number): string {
-  return `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
 }
 
 // ============================================================================

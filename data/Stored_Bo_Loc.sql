@@ -11,6 +11,7 @@
 CREATE OR ALTER PROCEDURE dbo.usp_cms_dynamic_filter_entries
     @site_id UNIQUEIDENTIFIER,
     @content_type_api_id VARCHAR(100) = NULL,
+    @status VARCHAR(30) = NULL, -- NULL => chỉ 'published' (mặc định cho public); 'all' => mọi trạng thái (admin)
     @locale VARCHAR(10) = 'vi',
     @keyword NVARCHAR(250) = NULL,
     @filters_json NVARCHAR(MAX) = NULL, -- JSON Array chứa các điều kiện lọc động
@@ -24,6 +25,14 @@ BEGIN
 
     IF @page_index < 1 SET @page_index = 1;
     IF @page_size < 1 SET @page_size = 20;
+    IF @page_size > 100 SET @page_size = 100;
+
+    -- sort_dir chỉ nhận ASC/DESC (defense in depth, API đã validate).
+    IF @sort_dir IS NULL OR @sort_dir NOT IN ('ASC', 'DESC') SET @sort_dir = 'DESC';
+
+    -- Lọc theo trạng thái: 'all' => NULL (mọi trạng thái); NULL => chỉ entry đã xuất bản.
+    IF @status = 'all' SET @status = NULL;
+    ELSE IF @status IS NULL SET @status = 'published';
 
     -- Bảng tạm lưu các điều kiện lọc đã bóc tách từ JSON
     CREATE TABLE #ParsedFilters (
@@ -66,7 +75,7 @@ BEGIN
     INNER JOIN dbo.cms_entry_locales l ON l.entry_id = e.id AND l.locale = @locale
     WHERE e.site_id = @site_id
       AND (@content_type_api_id IS NULL OR ct.api_id = @content_type_api_id)
-      AND e.status = 'published'
+      AND (@status IS NULL OR e.status = @status)
       AND (@keyword IS NULL OR l.title LIKE N'%' + @keyword + N'%')
       AND (
           @total_filter_groups = 0
@@ -102,6 +111,7 @@ BEGIN
         l.localized_data,
         l.seo_meta,
         e.published_at,
+        e.status AS status,
         sort_idx.number_val AS dynamic_sort_value
     FROM #MatchedEntries me
     INNER JOIN dbo.cms_entries e ON e.id = me.entry_id

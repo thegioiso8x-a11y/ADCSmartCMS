@@ -64,6 +64,9 @@ public interface IFormRepository
     /// </summary>
     Task<SubmitFormResult?> SubmitAsync(Guid siteId, string formCode, JsonElement data, string? trackingMetadata, CancellationToken ct);
 
+    /// <summary>Lấy form đang bật theo (site_id, form_code) để validate submission; null nếu không có.</summary>
+    Task<FormDto?> GetActiveFormByCodeAsync(Guid siteId, string formCode, CancellationToken ct);
+
     /// <summary>Danh sách form của site (mới nhất trước).</summary>
     Task<IReadOnlyList<FormDto>> GetFormsAsync(Guid siteId, CancellationToken ct);
 

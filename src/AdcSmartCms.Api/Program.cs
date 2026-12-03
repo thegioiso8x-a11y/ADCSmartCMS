@@ -1,4 +1,5 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using AdcSmartCms.Api.Endpoints;
 using AdcSmartCms.Application.Ai;
 using AdcSmartCms.Application.Auth;
@@ -89,11 +90,35 @@ builder.Services.AddSingleton<ICustomerRepository, CustomerRepository>();
 builder.Services.AddSingleton<IAiService, MockAiService>();
 builder.Services.AddSingleton<IAiSettingsRepository, AiSettingsRepository>();
 builder.Services.AddSingleton<IAuthService, AuthService>();
+builder.Services.AddMemoryCache();
 
-    builder.Services.AddCors(o => o.AddPolicy("AllowAll", b => b.WithOrigins("http://localhost:3000").AllowAnyHeader().AllowAnyMethod()));
+// CORS: đọc ALLOWED_ORIGINS (danh sách phân tách bằng dấu phẩy) hoặc Cors:AllowedOrigins trong config.
+var allowedOrigins = (builder.Configuration["ALLOWED_ORIGINS"]
+        ?? builder.Configuration["Cors:AllowedOrigins"]
+        ?? "http://localhost:3000")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+if (allowedOrigins.Length == 0) allowedOrigins = ["http://localhost:3000"];
+builder.Services.AddCors(o => o.AddPolicy("AllowAll", b =>
+    b.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+
+// Rate limit cho endpoint public (form submit): 10 request / phút / IP.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("form-submit", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
 
 var app = builder.Build();
     app.UseCors("AllowAll");
+    app.UseRateLimiter();
 
 // Chống MIME sniffing cho mọi response (đặc biệt file tĩnh phục vụ từ /uploads).
 app.Use(async (context, next) =>
@@ -121,18 +146,19 @@ app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Trả JSON thay vì trang HTML mặc định khi lỗi (giúp debug 500/401 rõ ràng hơn).
+// Trả JSON lỗi chung + traceId (không lộ exception/SQL ra client; chi tiết ghi log server-side).
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var feature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+    var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+    logger.LogError(feature?.Error, "Unhandled exception at {Method} {Path}", context.Request.Method, context.Request.Path);
+
     context.Response.StatusCode = StatusCodes.Status500InternalServerError;
     context.Response.ContentType = "application/json; charset=utf-8";
     await context.Response.WriteAsJsonAsync(new
     {
-        error = "Unhandled exception",
-        type = feature?.Error.GetType().FullName,
-        message = feature?.Error.Message,
-        inner = feature?.Error.InnerException?.Message
+        error = "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.",
+        traceId = context.TraceIdentifier
     });
 }));
 

@@ -103,6 +103,7 @@ public sealed record CreateEntryResult(
 public sealed record FilterEntriesQuery(
     Guid SiteId,
     string? ContentTypeApiId,
+    string? Status,
     string Locale,
     string? Keyword,
     string? FiltersJson,
@@ -126,6 +127,7 @@ public sealed class FilteredEntryItem
     public string? LocalizedData { get; set; }   // JSON string (raw)
     public string? SeoMeta { get; set; }         // JSON string (raw)
     public DateTimeOffset? PublishedAt { get; set; }
+    public string? Status { get; set; }          // draft | in_review | approved | scheduled | published | archived
     public decimal? DynamicSortValue { get; set; }
 }
 
@@ -178,6 +180,22 @@ public sealed class EntryDetailResponse
     public string? Status { get; set; }
 }
 
+/// <summary>
+/// Entry public đã publish tra theo slug (GET /api/entries/by-slug).
+/// Không phụ thuộc phân trang của /api/entries/filter.
+/// </summary>
+public sealed class EntryBySlugResponse
+{
+    public Guid EntryId { get; set; }
+    public string? Title { get; set; }
+    public string? Slug { get; set; }
+    public string? BaseData { get; set; }        // JSON string (raw)
+    public string? LocalizedData { get; set; }   // JSON string (raw)
+    public string? SeoMeta { get; set; }         // JSON string (raw)
+    public DateTimeOffset? PublishedAt { get; set; }
+    public string? Status { get; set; }
+}
+
 // ---------- Page Builder: cms_entry_blocks ----------
 // Bảng cms_entry_blocks: id, entry_id, locale VARCHAR(10), zone_key VARCHAR(100),
 //   component_type_id (FK cms_content_types), block_data NVARCHAR(MAX) CHECK ISJSON(OBJECT),
@@ -211,6 +229,25 @@ public sealed record UpdateBlockRequest(
     int? SortOrder,
     bool? IsVisible);
 
+/// <summary>Một khối trong batch lưu Page Builder. Id = null => tạo mới.</summary>
+public sealed record SaveBlockItem(
+    Guid? Id,
+    string ZoneKey,
+    Guid? ComponentTypeId,
+    JsonElement? BlockData,
+    int SortOrder = 0,
+    bool IsVisible = true);
+
+/// <summary>Body của PUT /api/entries/{entryId}/blocks/batch: thay thế toàn bộ khối của entry+locale.</summary>
+public sealed record SaveBlocksBatchRequest(string? Locale, IReadOnlyList<SaveBlockItem>? Blocks);
+
+/// <summary>Kết quả lưu batch + danh sách khối sau khi lưu.</summary>
+public sealed record SaveBlocksBatchResult(
+    int Created,
+    int Updated,
+    int Deleted,
+    IReadOnlyList<EntryBlockDto> Blocks);
+
 public interface IContentRepository
 {
     /// <summary>
@@ -230,6 +267,12 @@ public interface IContentRepository
 
     /// <summary>Chi tiết 1 entry theo (entryId, locale); null nếu không tìm thấy.</summary>
     Task<EntryDetailResponse?> GetEntryByIdAsync(Guid entryId, string locale, CancellationToken ct);
+
+    /// <summary>
+    /// Entry đã publish theo (siteId, contentTypeApiId, slug, locale); null nếu không tìm thấy.
+    /// So sánh slug đã chuẩn hóa (không phân biệt hoa/thường, dấu) để URL slugify vẫn mở được.
+    /// </summary>
+    Task<EntryBySlugResponse?> GetPublishedEntryBySlugAsync(Guid siteId, string contentTypeApiId, string slug, string locale, CancellationToken ct);
 
     /// <summary>
     /// Cập nhật entry: cms_entries.base_data + cms_entry_locales (title, slug, localized_data) theo locale,
@@ -287,4 +330,10 @@ public interface IContentRepository
 
     /// <summary>Xóa khối. Trả false nếu không tồn tại.</summary>
     Task<bool> DeleteBlockAsync(Guid blockId, CancellationToken ct);
+
+    /// <summary>
+    /// Lưu toàn bộ khối của entry+locale trong 1 transaction (tạo/cập nhật/xóa theo batch).
+    /// Trả null nếu entry không tồn tại; ném ArgumentException nếu dữ liệu khối không hợp lệ.
+    /// </summary>
+    Task<SaveBlocksBatchResult?> SaveBlocksBatchAsync(Guid entryId, SaveBlocksBatchRequest request, CancellationToken ct);
 }

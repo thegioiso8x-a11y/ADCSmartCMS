@@ -41,10 +41,19 @@ public sealed record UpdateSeoRedirectRequest(
     bool? IsRegex,
     string? Note);
 
+/// <summary>Kết quả khớp redirect cho 1 path (đã tăng hits_count).</summary>
+public sealed record SeoRedirectMatchResult(string NewPath, short StatusCode);
+
 public interface ISeoRedirectRepository
 {
     /// <summary>Danh sách redirect của site (mới nhất trước).</summary>
     Task<IReadOnlyList<SeoRedirectDto>> GetRedirectsAsync(Guid siteId, CancellationToken ct);
+
+    /// <summary>
+    /// Tìm redirect khớp path (exact trước, sau đó is_regex) và tăng hits_count/last_hit_at.
+    /// Trả null nếu không có redirect phù hợp.
+    /// </summary>
+    Task<SeoRedirectMatchResult?> MatchRedirectAsync(Guid siteId, string path, CancellationToken ct);
 
     /// <summary>Lấy 1 redirect theo id; null nếu không tồn tại.</summary>
     Task<SeoRedirectDto?> GetRedirectByIdAsync(Guid id, CancellationToken ct);

@@ -100,6 +100,7 @@ CREATE TABLE dbo.cms_content_types (
     id UNIQUEIDENTIFIER NOT NULL CONSTRAINT DF_content_types_id DEFAULT NEWSEQUENTIALID(),
     site_id UNIQUEIDENTIFIER NULL, -- NULL = Dùng chung toàn hệ thống; Có giá trị = Riêng của Website đó
     api_id VARCHAR(100) NOT NULL,  -- 'product', 'article', 'project', 'hero_banner'
+    route_slug VARCHAR(100) NULL,  -- URL hiển thị (VD 'tin-tuc'); NULL => fallback api_id
     display_name NVARCHAR(150) NOT NULL,
     kind VARCHAR(30) NOT NULL CONSTRAINT DF_content_types_kind DEFAULT 'collection', 
     -- 'collection', 'single', 'component'
@@ -122,6 +123,23 @@ GO
 
 CREATE UNIQUE NONCLUSTERED INDEX IX_cms_content_types_site_api 
 ON dbo.cms_content_types (site_id, api_id);
+GO
+
+-- Nâng cấp DB cũ: bổ sung route_slug nếu thiếu (idempotent, đồng bộ data/Migration_RouteSlug.sql).
+IF OBJECT_ID(N'dbo.cms_content_types', N'U') IS NOT NULL
+   AND COL_LENGTH('dbo.cms_content_types', 'route_slug') IS NULL
+    ALTER TABLE dbo.cms_content_types ADD route_slug VARCHAR(100) NULL;
+GO
+
+-- Alias SEO route (VD 'tin-tuc' -> content type 'news'); DB cũ nâng cấp bằng data/Migration_RouteSlug.sql.
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE name = 'IX_cms_content_types_route_slug'
+      AND object_id = OBJECT_ID('dbo.cms_content_types')
+)
+CREATE UNIQUE NONCLUSTERED INDEX IX_cms_content_types_route_slug
+ON dbo.cms_content_types (site_id, route_slug)
+WHERE route_slug IS NOT NULL;
 GO
 
 -- 5. Bảng Định nghĩa Trường dữ liệu động & Cấu hình Bộ lọc (Custom Fields)
@@ -782,6 +800,7 @@ GO
 CREATE OR ALTER PROCEDURE dbo.usp_cms_dynamic_filter_entries
     @site_id UNIQUEIDENTIFIER,
     @content_type_api_id VARCHAR(100) = NULL,
+    @status VARCHAR(30) = NULL, -- NULL => chỉ 'published' (mặc định cho public); 'all' => mọi trạng thái (admin)
     @locale VARCHAR(10) = 'vi',
     @keyword NVARCHAR(250) = NULL,
     @filters_json NVARCHAR(MAX) = NULL,
@@ -795,6 +814,10 @@ BEGIN
 
     IF @page_index < 1 SET @page_index = 1;
     IF @page_size < 1 SET @page_size = 20;
+
+    -- Lọc theo trạng thái: 'all' => NULL (mọi trạng thái); NULL => chỉ entry đã xuất bản.
+    IF @status = 'all' SET @status = NULL;
+    ELSE IF @status IS NULL SET @status = 'published';
 
     CREATE TABLE #ParsedFilters (
         filter_id INT IDENTITY(1,1) PRIMARY KEY,
@@ -834,7 +857,7 @@ BEGIN
     INNER JOIN dbo.cms_entry_locales l ON l.entry_id = e.id AND l.locale = @locale
     WHERE e.site_id = @site_id
       AND (@content_type_api_id IS NULL OR ct.api_id = @content_type_api_id)
-      AND e.status = 'published'
+      AND (@status IS NULL OR e.status = @status)
       AND (@keyword IS NULL OR l.title LIKE N'%' + @keyword + N'%')
       AND (
           @total_filter_groups = 0
@@ -864,6 +887,7 @@ BEGIN
         l.localized_data,
         l.seo_meta,
         e.published_at,
+        e.status AS status,
         sort_idx.number_val AS dynamic_sort_value
     FROM #MatchedEntries me
     INNER JOIN dbo.cms_entries e ON e.id = me.entry_id

@@ -103,6 +103,48 @@ public sealed class ContentRepository : IContentRepository
 
     private const string FilterEntriesSql = "dbo.usp_cms_dynamic_filter_entries";
 
+    // Lookup entry đã publish theo slug cho public detail.
+    // Bước 1: khớp chính xác (dùng index IX_entry_locales_site_slug).
+    private const string SelectPublishedEntryBySlugExactSql = """
+        SELECT TOP (1) e.id AS EntryId,
+               l.title AS Title,
+               l.slug AS Slug,
+               e.base_data AS BaseData,
+               l.localized_data AS LocalizedData,
+               l.seo_meta AS SeoMeta,
+               e.published_at AS PublishedAt,
+               e.status AS Status
+        FROM dbo.cms_entries e
+        INNER JOIN dbo.cms_entry_locales l ON l.entry_id = e.id AND l.locale = @Locale
+        INNER JOIN dbo.cms_content_types ct ON ct.id = e.content_type_id
+        WHERE e.site_id = @SiteId
+          AND e.status = 'published'
+          AND ct.api_id = @ContentTypeApiId
+          AND l.slug = @Slug
+        ORDER BY l.updated_at DESC;
+        """;
+
+    // Bước 2 (chỉ khi bước 1 không có): so sánh không phân biệt hoa/thường + dấu,
+    // vì slug trên URL đã được slugify còn slug trong DB có thể còn dấu.
+    private const string SelectPublishedEntryBySlugLooseSql = """
+        SELECT TOP (1) e.id AS EntryId,
+               l.title AS Title,
+               l.slug AS Slug,
+               e.base_data AS BaseData,
+               l.localized_data AS LocalizedData,
+               l.seo_meta AS SeoMeta,
+               e.published_at AS PublishedAt,
+               e.status AS Status
+        FROM dbo.cms_entries e
+        INNER JOIN dbo.cms_entry_locales l ON l.entry_id = e.id AND l.locale = @Locale
+        INNER JOIN dbo.cms_content_types ct ON ct.id = e.content_type_id
+        WHERE e.site_id = @SiteId
+          AND e.status = 'published'
+          AND ct.api_id = @ContentTypeApiId
+          AND l.slug COLLATE Latin1_General_CI_AI = @Slug COLLATE Latin1_General_CI_AI
+        ORDER BY l.updated_at DESC;
+        """;
+
     private const string UpdateStatusSql = """
         UPDATE dbo.cms_entries
         SET status = @Status,
@@ -184,10 +226,15 @@ public sealed class ContentRepository : IContentRepository
     private const string DeleteFieldSql = "DELETE FROM dbo.cms_field_definitions WHERE id = @FieldId;";
 
     private const string SelectSitemapSql = """
-        SELECT l.locale AS Locale, l.slug AS Slug, l.updated_at AS UpdatedAt,
+        SELECT s.primary_domain AS Domain,
+               ct.api_id AS ApiId,
+               COALESCE(ct.route_slug, ct.api_id) AS RouteSlug,
+               l.locale AS Locale, l.slug AS Slug, l.updated_at AS UpdatedAt,
                l.sitemap_priority AS Priority, l.sitemap_changefreq AS ChangeFreq
         FROM dbo.cms_entry_locales l
         INNER JOIN dbo.cms_entries e ON e.id = l.entry_id
+        INNER JOIN dbo.cms_sites s ON s.id = e.site_id
+        INNER JOIN dbo.cms_content_types ct ON ct.id = e.content_type_id
         WHERE e.site_id = @SiteId
           AND e.status = 'published'
           AND l.is_indexable = 1
@@ -232,6 +279,22 @@ public sealed class ContentRepository : IContentRepository
         """;
 
     private const string DeleteBlockSql = "DELETE FROM dbo.cms_entry_blocks WHERE id = @BlockId;";
+
+    private const string SelectEntrySiteSql = "SELECT site_id, content_type_id FROM dbo.cms_entries WHERE id = @EntryId;";
+
+    // Cập nhật đầy đủ 1 khối (batch) — luôn giới hạn theo entry_id để chặn IDOR.
+    private const string UpdateBlockFullSql = """
+        UPDATE dbo.cms_entry_blocks
+        SET zone_key = @ZoneKey,
+            component_type_id = @ComponentTypeId,
+            block_data = @BlockData,
+            sort_order = @SortOrder,
+            is_visible = @IsVisible
+        WHERE id = @BlockId AND entry_id = @EntryId;
+        """;
+
+    private const string DeleteBlockScopedSql =
+        "DELETE FROM dbo.cms_entry_blocks WHERE id = @BlockId AND entry_id = @EntryId;";
 
     private readonly IDbConnectionFactory _factory;
 
@@ -385,6 +448,27 @@ public sealed class ContentRepository : IContentRepository
         return affected > 0;
     }
 
+    public async Task<EntryBySlugResponse?> GetPublishedEntryBySlugAsync(Guid siteId, string contentTypeApiId, string slug, string locale, CancellationToken ct)
+    {
+        using var conn = _factory.CreateConnection();
+        if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
+
+        var parameters = new
+        {
+            SiteId = siteId,
+            ContentTypeApiId = Ansi(contentTypeApiId, 100),
+            Slug = Ansi(slug.Trim().ToLowerInvariant(), 500),
+            Locale = Ansi(string.IsNullOrWhiteSpace(locale) ? "vi" : locale, 10)
+        };
+
+        var entry = await conn.QuerySingleOrDefaultAsync<EntryBySlugResponse>(new CommandDefinition(
+            SelectPublishedEntryBySlugExactSql, parameters, cancellationToken: ct));
+        if (entry is not null) return entry;
+
+        return await conn.QuerySingleOrDefaultAsync<EntryBySlugResponse>(new CommandDefinition(
+            SelectPublishedEntryBySlugLooseSql, parameters, cancellationToken: ct));
+    }
+
     public async Task<FilterEntriesResult> FilterEntriesAsync(FilterEntriesQuery query, CancellationToken ct)
     {
         using var conn = _factory.CreateConnection();
@@ -398,6 +482,8 @@ public sealed class ContentRepository : IContentRepository
             site_id = query.SiteId,
             // contentTypeApiId null/rỗng => null => Dapper map sang DBNull.Value => SP lấy toàn bộ content type.
             content_type_api_id = string.IsNullOrWhiteSpace(query.ContentTypeApiId) ? null : query.ContentTypeApiId,
+            // status null => SP chỉ trả entry 'published' (public); 'all' => mọi trạng thái (admin).
+            status = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status,
             locale = query.Locale,
             keyword = query.Keyword,                 // NVARCHAR(250)
             filters_json = query.FiltersJson,        // NVARCHAR(MAX)
@@ -445,14 +531,37 @@ public sealed class ContentRepository : IContentRepository
         using var conn = _factory.CreateConnection();
         if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
 
-        var rows = await conn.QueryAsync<(string Locale, string Slug, DateTimeOffset UpdatedAt, decimal Priority, string ChangeFreq)>(
+        var rows = await conn.QueryAsync<(string Domain, string ApiId, string RouteSlug, string Locale, string Slug, DateTimeOffset UpdatedAt, decimal Priority, string ChangeFreq)>(
             new CommandDefinition(SelectSitemapSql, new { SiteId = siteId }, cancellationToken: ct));
 
         return rows.Select(r => new SitemapUrl(
-            Loc: $"https://tech.adccms.vn/{r.Locale}/{r.Slug}",
+            Loc: BuildSitemapLoc(r.Domain, r.ApiId, r.RouteSlug, r.Locale, r.Slug),
             LastMod: r.UpdatedAt,
             Priority: r.Priority,
             ChangeFreq: r.ChangeFreq)).ToList();
+    }
+
+    /// <summary>
+    /// Ghép URL sitemap từ primary_domain + route_slug của content type.
+    /// Content type 'page' là route gốc (/gioi-thieu); slug 'home' là trang chủ.
+    /// Locale mặc định 'vi' không thêm tiền tố.
+    /// </summary>
+    private static string BuildSitemapLoc(string domain, string apiId, string routeSlug, string locale, string slug)
+    {
+        var baseUrl = domain.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                      || domain.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? domain.TrimEnd('/')
+            : $"https://{domain.TrimEnd('/')}";
+
+        var segments = new List<string>();
+        if (!string.IsNullOrWhiteSpace(locale) && !string.Equals(locale, "vi", StringComparison.OrdinalIgnoreCase))
+            segments.Add(locale.Trim().ToLowerInvariant());
+
+        var isPage = string.Equals(apiId, "page", StringComparison.OrdinalIgnoreCase);
+        if (!isPage) segments.Add(routeSlug);
+        if (!isPage || !string.Equals(slug, "home", StringComparison.OrdinalIgnoreCase)) segments.Add(slug);
+
+        return segments.Count == 0 ? $"{baseUrl}/" : $"{baseUrl}/{string.Join('/', segments)}";
     }
 
     // ---------- CRUD Content Types ----------
@@ -661,30 +770,137 @@ public sealed class ContentRepository : IContentRepository
         return affected > 0;
     }
 
-    /// <summary>Serialize JsonElement thành chuỗi JSON object; null/không phải object -> "{}".</summary>
-    private static string ToJsonObject(JsonElement? element)
+    public async Task<SaveBlocksBatchResult?> SaveBlocksBatchAsync(Guid entryId, SaveBlocksBatchRequest request, CancellationToken ct)
     {
-        if (element is not { } e || e.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return "{}";
-        if (e.ValueKind != JsonValueKind.Object)
-            throw new ArgumentException("baseData/localizedData phải là JSON object.");
-        return e.GetRawText();
-    }
+        ArgumentNullException.ThrowIfNull(request.Blocks);
 
-    /// <summary>Chuẩn hóa chuỗi JSON đầu vào: rỗng/không phải object -> "{}" (tránh vi phạm CHECK ISJSON).</summary>
-    private static string NormalizeJsonObject(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "{}";
+        using var conn = _factory.CreateConnection();
+        if (conn is DbConnection db) await db.OpenAsync(ct); else conn.Open();
+
+        var locale = Ansi(string.IsNullOrWhiteSpace(request.Locale) ? "vi" : request.Locale.Trim(), 10);
+
+        using var tx = conn.BeginTransaction();
         try
         {
-            using var doc = JsonDocument.Parse(raw);
-            return doc.RootElement.ValueKind == JsonValueKind.Object ? raw : "{}";
+            var entry = await conn.QuerySingleOrDefaultAsync<(Guid SiteId, Guid ContentTypeId)>(new CommandDefinition(
+                SelectEntrySiteSql, new { EntryId = entryId }, tx, cancellationToken: ct));
+            if (entry.SiteId == Guid.Empty)
+            {
+                tx.Rollback();
+                return null;
+            }
+
+            var existing = (await conn.QueryAsync<EntryBlockDto>(new CommandDefinition(
+                SelectBlocksSql, new { EntryId = entryId, Locale = locale }, tx, cancellationToken: ct)))
+                .ToDictionary(b => b.Id);
+
+            var keptIds = new HashSet<Guid>();
+            var seenIds = new HashSet<Guid>();
+            var componentTypeCache = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+            int created = 0, updated = 0;
+
+            foreach (var item in request.Blocks)
+            {
+                var zoneKey = item.ZoneKey?.Trim();
+                if (string.IsNullOrEmpty(zoneKey))
+                    throw new ArgumentException("zoneKey là bắt buộc cho từng block.");
+
+                // Khối được cập nhật phải thuộc chính entry này (chặn sửa chéo entry).
+                if (item.Id is { } blockId)
+                {
+                    if (!existing.ContainsKey(blockId) || !seenIds.Add(blockId))
+                        throw new ArgumentException($"Block '{blockId}' không thuộc entry '{entryId}'.");
+                }
+
+                // Map đúng component type: ưu tiên id client gửi, nếu thiếu thì tra theo zone_key (api_id).
+                Guid componentTypeId;
+                if (item.ComponentTypeId is { } requestedTypeId && requestedTypeId != Guid.Empty)
+                {
+                    var exists = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                        ContentTypeExistsByIdSql, new { ContentTypeId = requestedTypeId }, tx, cancellationToken: ct));
+                    if (exists == 0)
+                        throw new ArgumentException($"componentTypeId '{requestedTypeId}' không tồn tại.");
+                    componentTypeId = requestedTypeId;
+                }
+                else if (componentTypeCache.TryGetValue(zoneKey, out var cached))
+                {
+                    componentTypeId = cached;
+                }
+                else
+                {
+                    var found = await conn.ExecuteScalarAsync<Guid?>(new CommandDefinition(
+                        FindContentTypeIdSql,
+                        new { ApiId = Ansi(zoneKey, 100), SiteId = entry.SiteId },
+                        tx, cancellationToken: ct));
+
+                    // Không có content type component trùng zone_key -> dùng content type của chính entry
+                    // (site chưa khai báo component type) để không chặn lưu; render vẫn theo zone_key.
+                    componentTypeId = found ?? entry.ContentTypeId;
+                    componentTypeCache[zoneKey] = componentTypeId;
+                }
+
+                var blockData = ToJsonObject(item.BlockData);
+
+                if (item.Id is { } existingId)
+                {
+                    var affected = await conn.ExecuteAsync(new CommandDefinition(UpdateBlockFullSql, new
+                    {
+                        BlockId = existingId,
+                        EntryId = entryId,
+                        ZoneKey = Ansi(zoneKey, 100),
+                        ComponentTypeId = componentTypeId,
+                        BlockData = blockData,
+                        item.SortOrder,
+                        item.IsVisible
+                    }, tx, cancellationToken: ct));
+                    if (affected == 0)
+                        throw new ArgumentException($"Không cập nhật được block '{existingId}'.");
+
+                    keptIds.Add(existingId);
+                    updated++;
+                }
+                else
+                {
+                    await conn.ExecuteAsync(new CommandDefinition(InsertBlockSql, new
+                    {
+                        EntryId = entryId,
+                        Locale = locale,
+                        ZoneKey = Ansi(zoneKey, 100),
+                        ComponentTypeId = componentTypeId,
+                        BlockData = blockData,
+                        item.SortOrder,
+                        item.IsVisible
+                    }, tx, cancellationToken: ct));
+                    created++;
+                }
+            }
+
+            var deleted = 0;
+            foreach (var staleId in existing.Keys.Where(id => !keptIds.Contains(id)).ToList())
+            {
+                deleted += await conn.ExecuteAsync(new CommandDefinition(
+                    DeleteBlockScopedSql, new { BlockId = staleId, EntryId = entryId }, tx, cancellationToken: ct));
+            }
+
+            var finalBlocks = (await conn.QueryAsync<EntryBlockDto>(new CommandDefinition(
+                SelectBlocksSql, new { EntryId = entryId, Locale = locale }, tx, cancellationToken: ct))).ToList();
+
+            tx.Commit();
+            return new SaveBlocksBatchResult(created, updated, deleted, finalBlocks);
         }
-        catch (JsonException)
+        catch
         {
-            return "{}";
+            // using tx => rollback khi Dispose.
+            throw;
         }
     }
+
+    /// <summary>Serialize JsonElement thành chuỗi JSON object (dùng helper chung).</summary>
+    private static string ToJsonObject(JsonElement? element) =>
+        JsonHelpers.ToJsonObject(element, _ => new ArgumentException("baseData/localizedData phải là JSON object."));
+
+    /// <summary>Chuẩn hóa chuỗi JSON đầu vào (dùng helper chung).</summary>
+    private static string NormalizeJsonObject(string? raw) => JsonHelpers.NormalizeJsonObject(raw);
 
     private static DbString Ansi(string? value, int length) =>
         new() { Value = value ?? string.Empty, IsAnsi = true, Length = length };
