@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Tabs, Typography } from 'antd';
+import { Tabs } from 'antd';
 import type { TabsProps } from 'antd';
 import {
   ShoppingCartOutlined, BarcodeOutlined, TagsOutlined,
@@ -9,8 +9,7 @@ import {
 import OrdersTab from './components/OrdersTab';
 import VariantsTab from './components/VariantsTab';
 import PromotionsTab from './components/PromotionsTab';
-
-const { Title, Text } = Typography;
+import PageHeader from '@/components/admin/PageHeader';
 
 /**
  * Trang Quản lý Thương mại điện tử (/dashboard/ecommerce)
@@ -57,22 +56,15 @@ export default function EcommercePage() {
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <ShoppingCartOutlined className="text-indigo-600" />
-            Thương mại điện tử
-          </Title>
-          <Text className="text-slate-500">
-            Quản lý đơn hàng, biến thể sản phẩm (SKU) và mã giảm giá của site hiện tại.
-          </Text>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<ShoppingCartOutlined />}
+        title="Thương mại điện tử"
+        description="Quản lý đơn hàng, biến thể sản phẩm (SKU) và mã giảm giá của site hiện tại."
+      />
 
       {/* Tabs */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+      <div className="rounded-lg border border-slate-200 bg-white p-4">
         <Tabs
           activeKey={activeKey}
           onChange={setActiveKey}

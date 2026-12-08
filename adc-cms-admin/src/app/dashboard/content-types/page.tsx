@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Table, Tag, Switch, Button, Drawer, Typography, message, Empty, Space, Form, Input, Select, Popconfirm, Tabs,
+  Table, Tag, Switch, Button, Drawer, message, Empty, Space, Form, Input, Select, Popconfirm, Tabs,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -11,8 +11,10 @@ import {
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ContentType, FieldDefinition } from '@/lib/types';
-
-const { Title, Text } = Typography;
+import PageHeader from '@/components/admin/PageHeader';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 /** Màu Tag theo "kind" của content type (kind lạ -> 'default'). */
 const KIND_COLOR: Record<string, string> = {
@@ -421,63 +423,72 @@ export default function ContentTypesPage() {
   const visibleTypes = activeTab === 'main' ? mainTypes : componentTypes;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <AppstoreOutlined className="text-indigo-600" />
-            Cấu trúc dữ liệu (Content Types)
-          </Title>
-          <Text className="text-slate-500">
-            Quản lý các loại nội dung động và các trường dữ liệu (fields) được định nghĩa cho site hiện tại.
-          </Text>
-        </div>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={loadContentTypes} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreateCt}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Thêm Content Type
-          </Button>
-        </Space>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<AppstoreOutlined />}
+        title="Cấu trúc dữ liệu (Content Types)"
+        description="Quản lý các loại nội dung động và các trường dữ liệu (fields) được định nghĩa cho site hiện tại."
+      />
 
-      {/* Bảng content types — tách tab module chính vs Components/Blocks */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
+      <DataToolbar
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} onClick={loadContentTypes} loading={loading}>
+              Tải lại
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateCt} className="font-semibold">
+              Thêm Content Type
+            </Button>
+          </>
+        }
+      />
+
+      <div className="rounded-lg border border-slate-200 bg-white px-3 pt-2">
         <Tabs
           activeKey={activeTab}
           onChange={(key) => setActiveTab(key === 'component' ? 'component' : 'main')}
-          className="px-2 pt-1"
           items={[
             { key: 'main', label: `Module chính (${mainTypes.length})` },
             { key: 'component', label: `Components / Blocks (${componentTypes.length})` },
           ]}
-        />
-        <Table<ContentType>
-          rowKey="id"
-          columns={columns}
-          dataSource={visibleTypes}
-          loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          locale={{
-            emptyText: (
-              <Empty
-                description={
-                  activeTab === 'main'
-                    ? 'Chưa có Content Type module chính nào'
-                    : 'Chưa có Component/Block nào'
-                }
-              />
-            ),
-          }}
+          className="[&_.ant-tabs-nav]:!mb-0"
         />
       </div>
+
+      <DataTable<ContentType>
+        rowKey="id"
+        columns={columns}
+        dataSource={visibleTypes}
+        loading={loading}
+        emptyText={
+          <Empty
+            description={
+              activeTab === 'main'
+                ? 'Chưa có Content Type module chính nào'
+                : 'Chưa có Component/Block nào'
+            }
+          />
+        }
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              {
+                label: 'API ID',
+                value: <span className="font-mono text-xs">{record.apiId}</span>,
+              },
+              { label: 'Loại (kind)', value: record.kind },
+              { label: 'Route slug (SEO)', value: record.routeSlug ?? record.apiId },
+              { label: 'Đa ngôn ngữ', value: record.isLocalized ? 'Có' : 'Chưa bật' },
+              {
+                label: 'ID',
+                value: <span className="font-mono text-xs">{record.id}</span>,
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} bản ghi` }}
+      />
 
       {/* Drawer Thêm/Sửa Content Type */}
       <Drawer

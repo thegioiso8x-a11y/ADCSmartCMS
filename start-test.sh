@@ -21,13 +21,12 @@ trap cleanup SIGINT SIGTERM
 
 echo -e "${BLUE}=== BUILD FRONTEND (CHỜ XÍU) ===${NC}"
 cd adc-cms-admin
-# Xóa cache cũ và build bản production
 rm -rf .next
 npm run build
 
 echo -e "${GREEN}▶ Khởi động Backend (Release Mode)...${NC}"
 cd ..
-dotnet run -c Release --project src/AdcSmartCms.Api/AdcSmartCms.Api.csproj --urls "http://localhost:5088" &
+dotnet run --project src/AdcSmartCms.Api --configuration Release --urls "http://localhost:5088" &
 BACKEND_PID=$!
 
 echo -e "${GREEN}▶ Khởi động Frontend (Production Mode)...${NC}"

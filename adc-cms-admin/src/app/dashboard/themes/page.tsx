@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Steps, Card, Upload, Button, Space, Typography, Alert, Form, Input, Tag, Result, App, Divider,
-  List, Empty, Spin, Tabs, Table, ColorPicker, Select, Row, Col, Popconfirm,
+  List, Empty, Spin, Tabs, ColorPicker, Select, Row, Col, Popconfirm,
 } from 'antd';
 import type { UploadFile, TabsProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -15,6 +15,9 @@ import {
 import api from '@/lib/api';
 import { getApiErrorMessage as getErrorMessage } from '@/lib/apiError';
 import { useAuthStore } from '@/store/useAuthStore';
+import PageHeader from '@/components/admin/PageHeader';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 import type {
   ThemeLintReport,
   ThemeImportResponse,
@@ -26,7 +29,7 @@ import type {
 import { FONT_FAMILY_OPTIONS } from './types';
 import { toLintReport, parseVariables, toThemeArray } from './helpers';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { Dragger } = Upload;
 
 // ============================================================================
@@ -693,13 +696,40 @@ export default function ThemesPage() {
         </Button>
       </div>
 
-      <Table<ThemeListItem>
+      <DataTable<ThemeListItem>
         rowKey="id"
         columns={themeColumns}
         dataSource={Array.isArray(themes) ? themes : []}
         loading={themesLoading}
+        emptyText={<Empty description="Chưa có theme nào. Hãy import theme ở tab bên cạnh." />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              { label: 'Mã theme', value: <span className="font-mono text-xs">{record.themeCode}</span> },
+              { label: 'Phiên bản', value: record.version },
+              { label: 'Đang sử dụng', value: record.isActive ? 'Có' : 'Không' },
+              {
+                label: 'Ngày tạo',
+                value: record.createdAt ? new Date(record.createdAt).toLocaleString('vi-VN') : '—',
+              },
+              {
+                label: 'Assets base URL',
+                value: <span className="break-all font-mono text-xs">{record.assetsBaseUrl}</span>,
+                wide: true,
+              },
+              {
+                label: 'Theme variables',
+                value: (
+                  <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-2 text-xs text-slate-600">
+                    {record.themeVariables || '—'}
+                  </code>
+                ),
+                wide: true,
+              },
+            ]}
+          />
+        )}
         pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} theme` }}
-        locale={{ emptyText: <Empty description="Chưa có theme nào. Hãy import theme ở tab bên cạnh." /> }}
         rowClassName={(record) =>
           selectedTheme?.id === record.id ? 'bg-indigo-50/60 cursor-pointer' : 'cursor-pointer'
         }
@@ -708,7 +738,7 @@ export default function ThemesPage() {
 
       {selectedTheme ? (
         <Card
-          className="rounded-2xl shadow-sm border-slate-200"
+          className="rounded-lg border-slate-200"
           title={
             <span className="font-bold flex items-center gap-2">
               <BgColorsOutlined className="text-indigo-600" />
@@ -828,18 +858,13 @@ export default function ThemesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-          <LayoutOutlined className="text-indigo-600" />
-          Quản lý Giao diện (Theme)
-        </Title>
-        <Text className="text-slate-500">
-          Import gói theme .zip và tùy chỉnh biến màu sắc / font chữ cho từng theme.
-        </Text>
-      </div>
+      <PageHeader
+        icon={<LayoutOutlined />}
+        title="Quản lý Giao diện (Theme)"
+        description="Import gói theme .zip và tùy chỉnh biến màu sắc / font chữ cho từng theme."
+      />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+      <div className="rounded-lg border border-slate-200 bg-white p-4">
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}

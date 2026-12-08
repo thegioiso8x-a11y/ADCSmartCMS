@@ -1,13 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Tabs, Typography } from 'antd';
+import { Tabs } from 'antd';
 import type { TabsProps } from 'antd';
 import { SafetyCertificateOutlined, TeamOutlined, KeyOutlined } from '@ant-design/icons';
 import RolesTab from './components/RolesTab';
 import UsersTab from './components/UsersTab';
-
-const { Title, Text } = Typography;
+import PageHeader from '@/components/admin/PageHeader';
 
 /**
  * Trang Phân quyền (RBAC) - /dashboard/rbac
@@ -43,20 +42,14 @@ export default function RbacPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <SafetyCertificateOutlined className="text-indigo-600" />
-            Phân quyền (RBAC)
-          </Title>
-          <Text className="text-slate-500">
-            Quản lý Role và gán quyền cho người dùng theo mô hình phân quyền 4 cấp.
-          </Text>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<SafetyCertificateOutlined />}
+        title="Phân quyền (RBAC)"
+        description="Quản lý Role và gán quyền cho người dùng theo mô hình phân quyền 4 cấp."
+      />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+      <div className="rounded-lg border border-slate-200 bg-white p-4">
         <Tabs
           activeKey={activeKey}
           onChange={setActiveKey}

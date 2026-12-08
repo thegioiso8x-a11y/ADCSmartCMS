@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Card, Tree, Button, Input, Typography, message, Empty, Space, Modal, Form, Upload, Image, Tooltip, Popconfirm, Drawer,
+  Card, Tree, Button, Input, message, Empty, Space, Modal, Form, Upload, Image, Tooltip, Popconfirm, Drawer,
 } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import type { UploadProps } from 'antd';
@@ -15,9 +15,9 @@ import { assetUrl } from '@/lib/assetUrl';
 import { parseJsonObject } from '@/lib/json';
 import { isImage } from '@/lib/media';
 import { useAuthStore } from '@/store/useAuthStore';
+import PageHeader from '@/components/admin/PageHeader';
+import DataToolbar from '@/components/admin/DataToolbar';
 import type { MediaFolder, MediaAsset } from '@/lib/types';
-
-const { Title, Text } = Typography;
 
 /** Định dạng dung lượng file. */
 function formatSize(bytes: number): string {
@@ -274,28 +274,23 @@ export default function MediaPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <FolderOpenOutlined className="text-blue-600" />
-            Kho Tệp Tin & Quản Lý Thư Mục
-          </Title>
-          <Text className="text-slate-500">
-            Quản lý tập trung hình ảnh, video và tài liệu theo cây thư mục.
-          </Text>
-        </div>
-        <Button icon={<ReloadOutlined />} onClick={() => { loadFolders(); loadAssets(); }} className="rounded-lg">
-          Tải lại
-        </Button>
-      </div>
+      <PageHeader
+        icon={<FolderOpenOutlined />}
+        title="Kho Tệp Tin & Quản Lý Thư Mục"
+        description="Quản lý tập trung hình ảnh, video và tài liệu theo cây thư mục."
+        actions={
+          <Button icon={<ReloadOutlined />} onClick={() => { loadFolders(); loadAssets(); }}>
+            Tải lại
+          </Button>
+        }
+      />
 
       <div className="grid grid-cols-12 gap-6">
         {/* Cột trái: Cây thư mục */}
         <div className="col-span-12 lg:col-span-3">
           <Card
             title={<span className="font-semibold text-slate-800">Cây Thư Mục</span>}
-            className="rounded-2xl shadow-sm border border-slate-200"
+            className="rounded-lg border border-slate-200"
             extra={
               <Tooltip title="Thêm thư mục">
                 <Button type="text" icon={<PlusOutlined />} onClick={openCreateFolder} />
@@ -334,30 +329,32 @@ export default function MediaPage() {
 
         {/* Cột phải: Danh sách file */}
         <div className="col-span-12 lg:col-span-9">
-          <Card className="rounded-2xl shadow-sm border border-slate-200">
+          <Card className="rounded-lg border border-slate-200">
             {/* Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-2 text-sm text-slate-500">
-                <span>Đang chọn:</span>
-                <span className="font-mono text-blue-600 font-semibold">{selectedFolderName}</span>
-              </div>
-              <Space wrap>
+            <div className="mb-3 flex items-center gap-2 text-sm text-slate-500">
+              <span>Đang chọn:</span>
+              <span className="font-mono font-semibold text-indigo-600">{selectedFolderName}</span>
+            </div>
+            <DataToolbar
+              className="cf-toolbar-flat mb-0"
+              search={
                 <Input
                   placeholder="Tìm tên file..."
                   prefix={<SearchOutlined className="text-slate-400" />}
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                   allowClear
-                  style={{ width: 220 }}
-                  className="rounded-lg"
+                  style={{ width: 240 }}
                 />
+              }
+              actions={
                 <Upload {...uploadProps}>
-                  <Button type="primary" icon={<UploadOutlined />} className="rounded-lg font-semibold">
+                  <Button type="primary" icon={<UploadOutlined />} className="font-semibold">
                     Tải Tệp Vào Thư Mục Này
                   </Button>
                 </Upload>
-              </Space>
-            </div>
+              }
+            />
 
             {/* Grid file */}
             {assetsLoading ? (

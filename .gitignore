@@ -44,3 +44,4 @@ src/AdcSmartCms.Api/wwwroot/uploads/
 adc-cms-admin/.next/
 adc-cms-admin/node_modules/
 graphify-out/
+.venv/

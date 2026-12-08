@@ -2,12 +2,15 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Form, Input, Space, message, Empty, Popconfirm, Alert,
+  Tag, Button, Modal, Form, Input, message, Empty, Popconfirm,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, ReloadOutlined, DeleteOutlined } from '@ant-design/icons';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 // ============================================================================
 // Types (khớp DTO backend .NET)
@@ -179,39 +182,42 @@ export default function RolesTab() {
 
   return (
     <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="Role toàn hệ thống (siteId = null) áp dụng cho mọi website; Role của site chỉ áp dụng cho site hiện tại."
-        className="rounded-xl"
+      <DataToolbar
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} onClick={loadRoles} loading={loading}>
+              Tải lại
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} className="font-semibold">
+              Thêm Role
+            </Button>
+          </>
+        }
       />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreate}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Thêm Role
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={loadRoles} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-        </Space>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<Role>
-          rowKey="id"
-          columns={columns}
-          dataSource={Array.isArray(roles) ? roles : []}
-          loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} role` }}
-          locale={{ emptyText: <Empty description="Chưa có Role nào" /> }}
-        />
-      </div>
+      <DataTable<Role>
+        rowKey="id"
+        columns={columns}
+        dataSource={Array.isArray(roles) ? roles : []}
+        loading={loading}
+        emptyText={<Empty description="Chưa có Role nào" />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              { label: 'Role code', value: <span className="font-mono text-xs">{record.roleCode}</span> },
+              { label: 'Tên role', value: record.roleName },
+              { label: 'Phạm vi', value: record.siteId ? 'Của site' : 'Toàn hệ thống' },
+              { label: 'Mô tả', value: record.description ?? '—', wide: true },
+              {
+                label: 'Site ID',
+                value: record.siteId ? <span className="font-mono text-xs">{record.siteId}</span> : '—',
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} role` }}
+      />
 
       <Modal
         title={<span className="font-semibold">Thêm Role mới</span>}

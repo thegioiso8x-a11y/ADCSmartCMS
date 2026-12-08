@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Form, Select, Space, Typography, message, Empty, Alert, Descriptions,
+  Table, Tag, Button, Modal, Form, Select, Space, Typography, message, Empty, Descriptions,
   Input, InputNumber, Divider, Popconfirm,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -15,6 +15,9 @@ import { ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR } from '@/lib/ecommerce';
 import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ContentType, FilteredEntry, FilterEntriesResponse } from '@/lib/types';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 const { Text } = Typography;
 
@@ -651,40 +654,59 @@ export default function OrdersTab() {
 
   return (
     <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="Danh sách đơn hàng tải từ GET /api/ecommerce/orders. Nút 'Chi tiết' gọi GET /api/ecommerce/orders/{orderId}, 'Cập nhật' gọi PUT /api/ecommerce/orders/{orderId}/status."
-        className="rounded-xl"
+      <DataToolbar
+        search={
+          <span className="text-sm text-slate-500">
+            Quản lý toàn bộ đơn hàng của site hiện tại.
+          </span>
+        }
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} onClick={loadOrders} loading={loading}>
+              Tải lại
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateOrder} className="font-semibold">
+              Tạo đơn hàng
+            </Button>
+          </>
+        }
       />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreateOrder}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Tạo đơn hàng
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={loadOrders} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-        </Space>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<OrderRow>
-          rowKey="id"
-          columns={orderColumns}
-          dataSource={Array.isArray(orders) ? orders : []}
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} đơn hàng` }}
-          locale={{ emptyText: <Empty description="Chưa có đơn hàng nào" /> }}
-        />
-      </div>
+      <DataTable<OrderRow>
+        rowKey="id"
+        columns={orderColumns}
+        dataSource={Array.isArray(orders) ? orders : []}
+        loading={loading}
+        emptyText={<Empty description="Chưa có đơn hàng nào" />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              {
+                label: 'Mã đơn',
+                value: <span className="font-mono text-xs">{record.orderCode}</span>,
+              },
+              { label: 'Khách hàng', value: getCustomerName(record.shippingInfo) },
+              { label: 'Thanh toán', value: record.paymentMethod },
+              { label: 'Mã giảm giá', value: record.couponCode ?? '—' },
+              { label: 'Tạm tính', value: formatVnd(record.subtotalAmount) },
+              { label: 'Giảm giá', value: formatVnd(record.discountAmount) },
+              { label: 'Phí vận chuyển', value: formatVnd(record.shippingFee) },
+              { label: 'Thuế', value: formatVnd(record.taxAmount) },
+              { label: 'Tổng tiền', value: <strong>{formatVnd(record.totalAmount)}</strong> },
+              {
+                label: 'Ngày tạo',
+                value: dayjs(record.createdAt).format('DD/MM/YYYY HH:mm'),
+              },
+              {
+                label: 'Cập nhật gần nhất',
+                value: dayjs(record.updatedAt).format('DD/MM/YYYY HH:mm'),
+              },
+              { label: 'Ghi chú', value: record.customerNote ?? '—', wide: true },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} đơn hàng` }}
+      />
 
       {/* Modal chi tiết đơn hàng */}
       <Modal

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Input, Space, Typography, message, Empty, Alert, Descriptions,
+  Table, Tag, Button, Modal, Input, Space, Typography, message, Empty, Descriptions,
   Avatar, Statistic, Row, Col, Card,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -15,8 +15,12 @@ import api from '@/lib/api';
 import { ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR } from '@/lib/ecommerce';
 import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
+import PageHeader from '@/components/admin/PageHeader';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 // ============================================================================
 // Types (khớp DTO backend .NET)
@@ -263,28 +267,15 @@ export default function CustomersPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <TeamOutlined className="text-indigo-600" />
-            Quản lý Khách hàng
-          </Title>
-          <Text className="text-slate-500">
-            Danh sách khách hàng tổng hợp từ đơn hàng (khách có tài khoản và khách vãng lai).
-          </Text>
-        </div>
-      </div>
-
-      <Alert
-        type="info"
-        showIcon
-        message="Dữ liệu tải từ GET /api/customers. Nút 'Chi tiết' gọi GET /api/customers/{id} để xem thông tin liên hệ và lịch sử mua hàng."
-        className="rounded-xl"
+    <div className="space-y-4">
+      <PageHeader
+        icon={<TeamOutlined />}
+        title="Quản lý Khách hàng"
+        description="Danh sách khách hàng tổng hợp từ đơn hàng (khách có tài khoản và khách vãng lai)."
       />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
+      <DataToolbar
+        search={
           <Input.Search
             placeholder="Tìm theo tên, SĐT, email..."
             allowClear
@@ -292,26 +283,44 @@ export default function CustomersPage() {
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             onSearch={(v) => loadCustomers(v)}
-            style={{ width: 360 }}
-            className="rounded-lg"
+            style={{ width: 340 }}
           />
-          <Button icon={<ReloadOutlined />} onClick={() => loadCustomers(keyword)} loading={loading} className="rounded-lg">
+        }
+        actions={
+          <Button icon={<ReloadOutlined />} onClick={() => loadCustomers(keyword)} loading={loading}>
             Tải lại
           </Button>
-        </Space>
-      </div>
+        }
+      />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<CustomerRow>
-          rowKey="customerKey"
-          columns={columns}
-          dataSource={Array.isArray(customers) ? customers : []}
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} khách hàng` }}
-          locale={{ emptyText: <Empty description="Chưa có khách hàng nào" /> }}
-        />
-      </div>
+      <DataTable<CustomerRow>
+        rowKey="customerKey"
+        columns={columns}
+        dataSource={Array.isArray(customers) ? customers : []}
+        loading={loading}
+        emptyText={<Empty description="Chưa có khách hàng nào" />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              { label: 'Mã khách hàng', value: <span className="font-mono text-xs">{record.customerKey}</span> },
+              { label: 'Điện thoại', value: record.phone ?? '—' },
+              { label: 'Email', value: record.email ?? '—' },
+              { label: 'Địa chỉ', value: record.address ?? '—', wide: true },
+              { label: 'Số đơn', value: record.orderCount },
+              { label: 'Tổng chi tiêu', value: formatVnd(record.totalSpent) },
+              {
+                label: 'Đơn đầu tiên',
+                value: record.firstOrderAt ? dayjs(record.firstOrderAt).format('DD/MM/YYYY HH:mm') : '—',
+              },
+              {
+                label: 'Đơn gần nhất',
+                value: record.lastOrderAt ? dayjs(record.lastOrderAt).format('DD/MM/YYYY HH:mm') : '—',
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} khách hàng` }}
+      />
 
       {/* Modal chi tiết khách hàng */}
       <Modal

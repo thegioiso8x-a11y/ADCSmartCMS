@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Table, Tag, Button, Drawer, Typography, message, Input, Select, Space, Empty, Divider, Popconfirm,
+  Tag, Button, Drawer, message, Input, Select, Space, Empty, Divider, Popconfirm,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -15,10 +15,12 @@ import { parseJsonObject } from '@/lib/json';
 import { getApiErrorMessage } from '@/lib/apiError';
 import { useAuthStore } from '@/store/useAuthStore';
 import DynamicFormWrapper from '@/components/DynamicFormWrapper';
+import PageHeader from '@/components/admin/PageHeader';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { ContentType, FieldDefinition, FilteredEntry, FilterEntriesResponse } from '@/lib/types';
-
-const { Title, Text } = Typography;
 
 const PAGE_SIZE = 10;
 
@@ -404,92 +406,120 @@ export default function EntriesPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <FileTextOutlined className="text-indigo-600" />
-            Quản lý Nội dung (Entries)
-          </Title>
-          <Text className="text-slate-500">
-            Lọc, xem, sửa và tạo mới nội dung động theo từng Content Type của site.
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          disabled={!selectedType}
-          onClick={openCreate}
-          className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-        >
-          Thêm mới
-        </Button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<FileTextOutlined />}
+        title="Quản lý Nội dung (Entries)"
+        description="Lọc, xem, sửa và tạo mới nội dung động theo từng Content Type của site."
+      />
 
-      {/* Filter Bar */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Select
-            placeholder="Chọn Content Type"
-            style={{ minWidth: 260 }}
-            value={selectedType}
-            onChange={(v) => {
-              setSelectedType(v);
-              setPageIndex(1);
-            }}
-            options={contentTypes.map((ct) => ({ label: `${ct.displayName} (${ct.apiId})`, value: ct.apiId }))}
-            showSearch
-            optionFilterProp="label"
-            allowClear
-          />
-          <Input
-            placeholder="Tìm theo từ khóa..."
-            prefix={<SearchOutlined className="text-slate-400" />}
-            style={{ width: 300 }}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            onPressEnter={handleSearch}
-            allowClear
-          />
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch} className="rounded-lg">
-            Tìm kiếm
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={() => loadEntries(pageIndex)} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-        </Space>
-      </div>
+      <DataToolbar
+        search={
+          <>
+            <Input
+              placeholder="Tìm theo từ khóa..."
+              prefix={<SearchOutlined className="text-slate-400" />}
+              style={{ width: 280 }}
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onPressEnter={handleSearch}
+              allowClear
+            />
+            <Button icon={<SearchOutlined />} onClick={handleSearch}>
+              Tìm kiếm
+            </Button>
+          </>
+        }
+        actions={
+          <>
+            <Select
+              placeholder="Chọn Content Type"
+              style={{ minWidth: 240 }}
+              value={selectedType}
+              onChange={(v) => {
+                setSelectedType(v);
+                setPageIndex(1);
+              }}
+              options={contentTypes.map((ct) => ({ label: `${ct.displayName} (${ct.apiId})`, value: ct.apiId }))}
+              showSearch
+              optionFilterProp="label"
+              allowClear
+            />
+            <Button icon={<ReloadOutlined />} onClick={() => loadEntries(pageIndex)} loading={loading}>
+              Tải lại
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={!selectedType}
+              onClick={openCreate}
+              className="font-semibold"
+            >
+              Thêm mới
+            </Button>
+          </>
+        }
+      />
 
-      {/* Bảng dữ liệu */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<FilteredEntry>
-          rowKey="entryId"
-          columns={columns}
-          dataSource={entries}
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          locale={{
-            emptyText: (
-              <Empty
-                description={
-                  selectedType
-                    ? 'Chưa có nội dung nào cho Content Type này'
-                    : 'Chưa có nội dung nào'
-                }
-              />
-            ),
-          }}
-          pagination={{
-            current: pageIndex,
-            pageSize: PAGE_SIZE,
-            total,
-            showSizeChanger: false,
-            onChange: (page) => setPageIndex(page),
-            showTotal: (t) => `Tổng ${t} bản ghi`,
-          }}
-        />
-      </div>
+      <DataTable<FilteredEntry>
+        rowKey="entryId"
+        columns={columns}
+        dataSource={entries}
+        loading={loading}
+        emptyText={
+          <Empty
+            description={
+              selectedType
+                ? 'Chưa có nội dung nào cho Content Type này'
+                : 'Chưa có nội dung nào'
+            }
+          />
+        }
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              {
+                label: 'Entry ID',
+                value: <span className="font-mono text-xs">{record.entryId}</span>,
+              },
+              { label: 'Slug', value: record.slug ?? '—' },
+              { label: 'Trạng thái', value: record.status ?? 'draft' },
+              {
+                label: 'Ngày xuất bản',
+                value: record.publishedAt
+                  ? dayjs(record.publishedAt).format('DD/MM/YYYY HH:mm')
+                  : '—',
+              },
+              {
+                label: 'Base data',
+                value: (
+                  <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-2 text-xs text-slate-600">
+                    {record.baseData || '—'}
+                  </code>
+                ),
+                wide: true,
+              },
+              {
+                label: 'Localized data',
+                value: (
+                  <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-2 text-xs text-slate-600">
+                    {record.localizedData || '—'}
+                  </code>
+                ),
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{
+          current: pageIndex,
+          pageSize: PAGE_SIZE,
+          total,
+          showSizeChanger: false,
+          onChange: (page) => setPageIndex(page),
+          showTotal: (t) => `Tổng ${t} bản ghi`,
+        }}
+      />
 
       {/* Drawer Thêm mới / Sửa */}
       <Drawer
@@ -513,7 +543,7 @@ export default function EntriesPage() {
       >
         <Divider className="!mt-0" />
         {fieldsLoading ? (
-          <div className="text-slate-400 text-sm">Đang tải cấu trúc form...</div>
+          <div className="text-sm text-slate-400">Đang tải cấu trúc form...</div>
         ) : (
           <DynamicFormWrapper
             key={editingEntry?.entryId ?? 'create'}

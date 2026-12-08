@@ -2,8 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Form, Select, Input, Switch, Space, message, Empty, Popconfirm,
-  Alert, Avatar,
+  Tag, Button, Modal, Form, Select, Input, Switch, Space, message, Empty, Popconfirm, Avatar,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -14,6 +13,9 @@ import dayjs from 'dayjs';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Role, UserRow } from '@/lib/types';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 // ============================================================================
 // Types
@@ -425,47 +427,73 @@ export default function UsersTab() {
 
   return (
     <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="Quản lý tập trung: GET/POST/PUT/DELETE /api/users và gán/thu hồi role qua /api/rbac/users/{userId}/roles."
-        className="rounded-xl"
+      <DataToolbar
+        actions={
+          <>
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={() => {
+                loadUsers();
+                loadRoles();
+              }}
+              loading={usersLoading || rolesLoading}
+            >
+              Tải lại
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} className="font-semibold">
+              Thêm người dùng
+            </Button>
+          </>
+        }
       />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreate}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Thêm người dùng
-          </Button>
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => {
-              loadUsers();
-              loadRoles();
-            }}
-            loading={usersLoading || rolesLoading}
-            className="rounded-lg"
-          >
-            Tải lại
-          </Button>
-        </Space>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<UserRow>
-          rowKey="id"
-          columns={columns}
-          dataSource={Array.isArray(users) ? users : []}
-          loading={usersLoading}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} người dùng` }}
-          locale={{ emptyText: <Empty description="Chưa có người dùng nào" /> }}
-        />
-      </div>
+      <DataTable<UserRow>
+        rowKey="id"
+        columns={columns}
+        dataSource={Array.isArray(users) ? users : []}
+        loading={usersLoading}
+        emptyText={<Empty description="Chưa có người dùng nào" />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              { label: 'Email', value: record.email },
+              { label: 'Họ tên', value: record.fullName },
+              { label: 'Super Admin', value: record.isSuperAdmin ? 'Có' : 'Không' },
+              { label: 'Trạng thái', value: record.isActive ? 'Hoạt động' : 'Đã khóa' },
+              {
+                label: 'Đăng nhập gần nhất',
+                value: record.lastLoginAt ? dayjs(record.lastLoginAt).format('DD/MM/YYYY HH:mm') : 'Chưa đăng nhập',
+              },
+              {
+                label: 'Ngày tạo',
+                value: record.createdAt ? dayjs(record.createdAt).format('DD/MM/YYYY HH:mm') : '—',
+              },
+              {
+                label: 'Roles đã gán',
+                value:
+                  Array.isArray(userRoles[record.id]) && userRoles[record.id].length > 0 ? (
+                    <Space size={4} wrap>
+                      {userRoles[record.id].map((code) => (
+                        <Tag key={code} color="purple" className="rounded-md">
+                          {code}
+                        </Tag>
+                      ))}
+                    </Space>
+                  ) : (
+                    '—'
+                  ),
+                wide: true,
+              },
+              {
+                label: 'User ID',
+                value: <span className="font-mono text-xs">{record.id}</span>,
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} người dùng` }}
+      />
 
       {/* Modal gán quyền */}
       <Modal

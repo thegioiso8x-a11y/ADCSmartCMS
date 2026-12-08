@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Drawer, Typography, message, Input, Space, Empty, Form, Switch, Popconfirm, Select,
+  Tag, Button, Drawer, message, Input, Space, Empty, Form, Switch, Popconfirm, Select,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -12,9 +12,11 @@ import dayjs from 'dayjs';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import SortableTree from '@/components/SortableTree';
+import PageHeader from '@/components/admin/PageHeader';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 import type { Menu, MenuTreeResponse, MenuItemNode } from '@/lib/types';
-
-const { Title, Text } = Typography;
 
 interface CreateMenuFormValues {
   menuCode: string;
@@ -379,44 +381,57 @@ export default function MenusPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Title level={3} className="!mb-1 !text-slate-800 flex items-center gap-2">
-            <MenuOutlined className="text-indigo-600" />
-            Quản lý Menu
-          </Title>
-          <Text className="text-slate-500">
-            Tạo và quản lý các vùng menu đa cấp (khớp thuộc tính <code className="text-indigo-600">data-cms-menu</code> trong HTML).
-          </Text>
-        </div>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={loadMenus} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreate}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Thêm Menu
-          </Button>
-        </Space>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<MenuOutlined />}
+        title="Quản lý Menu"
+        description={
+          <>
+            Tạo và quản lý các vùng menu đa cấp (khớp thuộc tính{' '}
+            <code className="text-indigo-600">data-cms-menu</code> trong HTML).
+          </>
+        }
+      />
 
-      {/* Bảng danh sách Menu */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<Menu>
-          rowKey="id"
-          columns={columns}
-          dataSource={menus}
-          loading={loading}
-          locale={{ emptyText: <Empty description="Chưa có Menu nào. Bấm 'Thêm Menu' để tạo mới." /> }}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} menu` }}
-        />
-      </div>
+      <DataToolbar
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} onClick={loadMenus} loading={loading}>
+              Tải lại
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} className="font-semibold">
+              Thêm Menu
+            </Button>
+          </>
+        }
+      />
+
+      <DataTable<Menu>
+        rowKey="id"
+        columns={columns}
+        dataSource={menus}
+        loading={loading}
+        emptyText={<Empty description="Chưa có Menu nào. Bấm 'Thêm Menu' để tạo mới." />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              { label: 'Mã menu', value: <span className="font-mono text-xs">{record.menuCode}</span> },
+              { label: 'Tên menu', value: record.menuName },
+              { label: 'Trạng thái', value: record.isActive ? 'Đang bật' : 'Đang tắt' },
+              {
+                label: 'Ngày tạo',
+                value: dayjs(record.createdAt).format('DD/MM/YYYY HH:mm'),
+              },
+              {
+                label: 'Site ID',
+                value: <span className="font-mono text-xs">{record.siteId}</span>,
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} menu` }}
+      />
 
       {/* Drawer Thêm/Sửa Menu */}
       <Drawer

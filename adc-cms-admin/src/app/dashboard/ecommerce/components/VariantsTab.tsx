@@ -13,6 +13,9 @@ import { formatVnd } from '@/lib/format';
 import { parseJsonObject } from '@/lib/json';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ContentType, FilteredEntry, FilterEntriesResponse } from '@/lib/types';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 // ============================================================================
 // Types (khớp DTO backend .NET)
@@ -587,95 +590,121 @@ export default function VariantsTab() {
 
   return (
     <div className="space-y-4">
-      {/* Bộ chọn sản phẩm */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Select
-            placeholder="Chọn Content Type (loại sản phẩm)"
-            style={{ minWidth: 240 }}
-            value={selectedType}
-            onChange={(v) => {
-              setSelectedType(v);
-              setSelectedEntryId(undefined);
-              setVariants([]);
-              setEntries([]);
-              if (v) loadEntries(v);
-            }}
-            options={contentTypes.map((ct) => ({ label: `${ct.displayName} (${ct.apiId})`, value: ct.apiId }))}
-            showSearch
-            optionFilterProp="label"
-            allowClear
-          />
-          <Select
-            placeholder="Chọn sản phẩm (Entry)"
-            style={{ minWidth: 320 }}
-            value={selectedEntryId}
-            onChange={(v) => {
-              setSelectedEntryId(v);
-              if (v) loadVariants(v);
-              else setVariants([]);
-            }}
-            options={entries.map((e) => ({
-              label: e.title || e.slug || e.entryId,
-              value: e.entryId,
-            }))}
-            loading={entriesLoading}
-            disabled={!selectedType}
-            showSearch
-            optionFilterProp="label"
-            allowClear
-          />
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => selectedEntryId && loadVariants(selectedEntryId)}
-            loading={variantsLoading}
-            disabled={!selectedEntryId}
-            className="rounded-lg"
-          >
-            Tải lại
-          </Button>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreateVariant}
-            disabled={!selectedEntryId}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Thêm biến thể
-          </Button>
-          <Button
-            icon={<AppstoreAddOutlined />}
-            onClick={openMatrixModal}
-            disabled={!selectedEntryId}
-            className="rounded-lg"
-          >
-            Tạo ma trận biến thể
-          </Button>
-        </Space>
-      </div>
+      <DataToolbar
+        search={
+          <>
+            <Select
+              placeholder="Chọn Content Type (loại sản phẩm)"
+              style={{ minWidth: 240 }}
+              value={selectedType}
+              onChange={(v) => {
+                setSelectedType(v);
+                setSelectedEntryId(undefined);
+                setVariants([]);
+                setEntries([]);
+                if (v) loadEntries(v);
+              }}
+              options={contentTypes.map((ct) => ({ label: `${ct.displayName} (${ct.apiId})`, value: ct.apiId }))}
+              showSearch
+              optionFilterProp="label"
+              allowClear
+            />
+            <Select
+              placeholder="Chọn sản phẩm (Entry)"
+              style={{ minWidth: 280 }}
+              value={selectedEntryId}
+              onChange={(v) => {
+                setSelectedEntryId(v);
+                if (v) loadVariants(v);
+                else setVariants([]);
+              }}
+              options={entries.map((e) => ({
+                label: e.title || e.slug || e.entryId,
+                value: e.entryId,
+              }))}
+              loading={entriesLoading}
+              disabled={!selectedType}
+              showSearch
+              optionFilterProp="label"
+              allowClear
+            />
+          </>
+        }
+        actions={
+          <>
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={() => selectedEntryId && loadVariants(selectedEntryId)}
+              loading={variantsLoading}
+              disabled={!selectedEntryId}
+            >
+              Tải lại
+            </Button>
+            <Button
+              icon={<AppstoreAddOutlined />}
+              onClick={openMatrixModal}
+              disabled={!selectedEntryId}
+            >
+              Tạo ma trận
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={openCreateVariant}
+              disabled={!selectedEntryId}
+              className="font-semibold"
+            >
+              Thêm biến thể
+            </Button>
+          </>
+        }
+      />
 
-      {/* Bảng biến thể */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<Variant>
-          rowKey="id"
-          columns={variantColumns}
-          dataSource={variants}
-          loading={variantsLoading}
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} biến thể` }}
-          locale={{
-            emptyText: (
-              <Empty
-                description={
-                  selectedEntryId
-                    ? 'Sản phẩm này chưa có biến thể nào'
-                    : 'Vui lòng chọn Content Type và Sản phẩm để xem biến thể'
-                }
-              />
-            ),
-          }}
-        />
-      </div>
+      <DataTable<Variant>
+        rowKey="id"
+        columns={variantColumns}
+        dataSource={variants}
+        loading={variantsLoading}
+        emptyText={
+          <Empty
+            description={
+              selectedEntryId
+                ? 'Sản phẩm này chưa có biến thể nào'
+                : 'Vui lòng chọn Content Type và Sản phẩm để xem biến thể'
+            }
+          />
+        }
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              {
+                label: 'SKU',
+                value: <span className="font-mono text-xs">{record.skuCode}</span>,
+              },
+              { label: 'Barcode', value: record.barcode ?? '—' },
+              { label: 'Tồn kho', value: record.stockQuantity },
+              { label: 'Đang giữ', value: record.reservedQuantity },
+              { label: 'Giá bán', value: formatVnd(record.price) },
+              { label: 'Giá khuyến mãi', value: formatVnd(record.salePrice) },
+              { label: 'Giá vốn', value: record.costPrice ? formatVnd(record.costPrice) : '—' },
+              { label: 'Trọng lượng', value: `${record.weightGram} g` },
+              { label: 'Theo dõi kho', value: record.trackInventory ? 'Có' : 'Không' },
+              { label: 'Mặc định', value: record.isDefault ? 'Có' : 'Không' },
+              { label: 'Trạng thái', value: record.isActive ? 'Đang bán' : 'Đang ẩn' },
+              {
+                label: 'Thuộc tính biến thể',
+                value: (
+                  <code className="block whitespace-pre-wrap break-all rounded bg-white p-2 text-xs text-slate-600">
+                    {record.variantOptions || '—'}
+                  </code>
+                ),
+                wide: true,
+              },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} biến thể` }}
+      />
 
       {/* Modal Thêm/Sửa biến thể */}
       <Modal

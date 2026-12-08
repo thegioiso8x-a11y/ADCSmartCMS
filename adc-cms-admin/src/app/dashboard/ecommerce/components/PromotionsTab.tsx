@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Table, Tag, Button, Modal, Form, Input, InputNumber, Select, Switch, Space, message, Empty,
-  Popconfirm, DatePicker, Alert, Divider, Typography,
+  Tag, Button, Modal, Form, Input, InputNumber, Select, Switch, Space, message, Empty,
+  Popconfirm, DatePicker, Divider, Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -13,6 +13,9 @@ import dayjs, { type Dayjs } from 'dayjs';
 import api from '@/lib/api';
 import { formatVnd } from '@/lib/format';
 import { useAuthStore } from '@/store/useAuthStore';
+import DataToolbar from '@/components/admin/DataToolbar';
+import DataTable from '@/components/admin/DataTable';
+import RecordDetails from '@/components/admin/RecordDetails';
 
 const { Text } = Typography;
 
@@ -393,48 +396,61 @@ export default function PromotionsTab() {
 
   return (
     <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="Danh sách mã giảm giá tải từ GET /api/ecommerce/promotions. Tạo mới, Xóa và 'Thử mã' (validate) đều gọi API thật."
-        className="rounded-xl"
+      <DataToolbar
+        search={<span className="text-sm text-slate-500">Quản lý mã giảm giá của site hiện tại.</span>}
+        actions={
+          <>
+            <Button icon={<CheckCircleOutlined />} onClick={() => openValidatePromotion()}>
+              Kiểm tra mã bất kỳ
+            </Button>
+            <Button icon={<ReloadOutlined />} onClick={loadPromotions} loading={loading}>
+              Tải lại
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={openCreatePromotion}
+              className="font-semibold"
+            >
+              Tạo mã giảm giá
+            </Button>
+          </>
+        }
       />
 
-      {/* Toolbar */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-        <Space wrap size="middle" className="w-full">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreatePromotion}
-            className="rounded-lg font-semibold shadow-sm shadow-indigo-200"
-          >
-            Tạo mã giảm giá
-          </Button>
-          <Button
-            icon={<CheckCircleOutlined />}
-            onClick={() => openValidatePromotion()}
-            className="rounded-lg"
-          >
-            Kiểm tra mã bất kỳ
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={loadPromotions} loading={loading} className="rounded-lg">
-            Tải lại
-          </Button>
-        </Space>
-      </div>
-
-      {/* Bảng mã giảm giá */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2">
-        <Table<Promotion>
-          rowKey="id"
-          columns={promotionColumns}
-          dataSource={Array.isArray(promotions) ? promotions : []}
-          loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} mã` }}
-          locale={{ emptyText: <Empty description="Chưa có mã giảm giá nào" /> }}
-        />
-      </div>
+      <DataTable<Promotion>
+        rowKey="id"
+        columns={promotionColumns}
+        dataSource={Array.isArray(promotions) ? promotions : []}
+        loading={loading}
+        emptyText={<Empty description="Chưa có mã giảm giá nào" />}
+        renderExpanded={(record) => (
+          <RecordDetails
+            items={[
+              {
+                label: 'Mã giảm giá',
+                value: <span className="font-mono text-xs">{record.couponCode}</span>,
+              },
+              { label: 'Tiêu đề', value: record.title },
+              { label: 'Loại giảm', value: record.discountType },
+              {
+                label: 'Giá trị giảm',
+                value:
+                  record.discountType === 'percent'
+                    ? `${record.discountValue}%`
+                    : formatVnd(record.discountValue),
+              },
+              { label: 'Giảm tối đa', value: record.maxDiscountAmount ? formatVnd(record.maxDiscountAmount) : '—' },
+              { label: 'Đơn tối thiểu', value: formatVnd(record.minOrderAmount) },
+              { label: 'Đã dùng', value: record.usageLimit ? `${record.usedCount}/${record.usageLimit}` : record.usedCount },
+              { label: 'Trạng thái', value: record.isActive ? 'Đang bật' : 'Đang tắt' },
+              { label: 'Bắt đầu', value: dayjs(record.startAt).format('DD/MM/YYYY HH:mm') },
+              { label: 'Kết thúc', value: record.endAt ? dayjs(record.endAt).format('DD/MM/YYYY HH:mm') : '—' },
+            ]}
+          />
+        )}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `Tổng ${t} mã` }}
+      />
 
       {/* Modal Tạo mã giảm giá */}
       <Modal
